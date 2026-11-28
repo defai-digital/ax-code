@@ -11,6 +11,7 @@ import { checkCliProviderAuth } from "./cli/connect"
 import { readNativeCliModels, type NativeCliModel } from "./cli/native-models"
 import { cliModelEfforts } from "./cli/effort"
 import { URL } from "url"
+import { Flag } from "@/flag/flag"
 import { Log } from "@/util/log"
 import { isLocalHostname } from "@/util/local-host"
 import { toErrorMessage } from "../util/error-message"
@@ -784,7 +785,7 @@ async function codexCliFamilyModels(
   const models: Record<string, Provider.Model> =
     native.length > 0 ? nativeCliModels(base, native, metadata, "codex-cli", codexFamilyId) : {}
   if (native.length === 0) {
-    for (const item of latestCodexFamilyModels(catalog)) {
+    for (const item of latestCodexFamilyModels(catalog, Flag.AX_CODE_ENABLE_EXPERIMENTAL_MODELS)) {
       models[item.id] = overlayCliCatalogModel(
         base,
         item,

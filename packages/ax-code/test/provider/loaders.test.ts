@@ -520,6 +520,25 @@ describe("CLI default discovery", () => {
     expect(native.discovered["gpt-5.6"]).toBeUndefined()
   })
 
+  test.each([
+    { id: "gpt-7", status: "alpha", fallback: "gpt-5.6" },
+    { id: "gpt-5.5-mini", status: "active", fallback: "gpt-5.4-mini" },
+  ] as const)("Codex fallback skips ineligible catalog model $id", async ({ id, status, fallback }) => {
+    await using tmp = await tmpdir()
+    await prepareCli(tmp, "codex-cli", {
+      openai: {
+        id: "openai",
+        name: "OpenAI",
+        env: [],
+        models: { [id]: { ...catalogModel(id, id, "gpt", "2026-11-28"), status } },
+      },
+    })
+
+    const { discovered } = await discoverCli("codex-cli")
+    expect(discovered[fallback]?.api.id).toBe(fallback)
+    expect(discovered[id]).toBeUndefined()
+  })
+
   test("Codex discovery keeps catalog metadata for a configured model outside the fallback families", async () => {
     await using tmp = await tmpdir()
     const id = "gpt-5.3-codex"

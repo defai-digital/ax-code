@@ -1,4 +1,5 @@
 import { familyDisplayName, familyReleaseTime, latestFamilyModels } from "./family-shared"
+import { isModelSupportedForProvider } from "./model-support"
 
 const FAMILY_ORDER = ["gpt-flagship", "gpt-mini", "gpt-codex-spark"] as const
 
@@ -28,8 +29,19 @@ export function codexDisplayName(name: string | undefined, fallback: string): st
   return familyDisplayName(name, fallback, { stripOpenRouterPrefix: true })
 }
 
-export function latestCodexFamilyModels<T extends CodexFamilySource>(models: Record<string, T>): T[] {
-  const candidates = Object.fromEntries(Object.entries(models).filter(([, model]) => model.status !== "deprecated"))
+export function latestCodexFamilyModels<T extends CodexFamilySource>(
+  models: Record<string, T>,
+  includeExperimental = false,
+): T[] {
+  // Filter before ranking so an ineligible catalog row cannot displace a usable fallback.
+  const candidates = Object.fromEntries(
+    Object.entries(models).filter(
+      ([, model]) =>
+        model.status !== "deprecated" &&
+        (includeExperimental || model.status !== "alpha") &&
+        isModelSupportedForProvider("codex-cli", model.id, model),
+    ),
+  )
   return latestFamilyModels(candidates, FAMILY_ORDER, codexFamilyId, compareCodexFamilyModels)
 }
 

@@ -26,6 +26,14 @@ describe("codex families", () => {
     expect(latestCodexFamilyModels(models).map((model) => model.id)).toEqual(["gpt-6-astra"])
   })
 
+  test("allows experimental catalog models when enabled", () => {
+    const models = {
+      "gpt-6-astra": { id: "gpt-6-astra", status: "active" },
+      "gpt-7": { id: "gpt-7", status: "alpha" },
+    }
+    expect(latestCodexFamilyModels(models, true).map((model) => model.id)).toEqual(["gpt-7"])
+  })
+
   test("selects Codex CLI families with fallbacks for missing OpenAI rows", () => {
     const openai = (
       bundledSnapshot as {
