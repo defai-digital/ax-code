@@ -6,6 +6,14 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.31.10] - 2026-11-28
+
+### Fixed
+
+- Keep supported Codex CLI fallbacks available when the upstream catalog includes retired, unsupported, or disabled experimental models.
+- Preserve the current model when dismissing an AX Engine download and handle refreshed model lists in the picker.
+- Decode HTML entities correctly in webfetch, including decimal references and invalid Unicode scalars.
+
 ## [7.31.9] - 2026-11-28
 
 ### Changed
