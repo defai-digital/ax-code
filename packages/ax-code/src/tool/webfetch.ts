@@ -309,9 +309,13 @@ function decodeHtmlEntities(input: string): string {
       const codePoint = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
       // Guard the full Unicode range — `String.fromCodePoint` throws RangeError
       // on out-of-range values, which `Number.isFinite` alone does not catch.
-      return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match
+      // Out-of-range references intentionally stay literal (a deliberate
+      // deviation from HTML5's U+FFFD) so no source text is lost.
+      if (!Number.isFinite(codePoint) || codePoint < 0 || codePoint > 0x10ffff) return match
+      // HTML5 numeric character reference end state remaps NUL and lone
+      // surrogates to U+FFFD instead of emitting an invalid code point.
+      const remapped = codePoint === 0 || (codePoint >= 0xd800 && codePoint <= 0xdfff) ? 0xfffd : codePoint
+      return String.fromCodePoint(remapped)
     }
     const key = body.toLowerCase()
     // Own-property check: a plain lookup resolves inherited Object.prototype

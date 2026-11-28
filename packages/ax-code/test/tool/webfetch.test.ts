@@ -268,6 +268,66 @@ describe("tool.webfetch", () => {
     )
   })
 
+  test("remaps a NUL numeric reference to U+FFFD instead of emitting a NUL byte", async () => {
+    // HTML5 numeric character reference end state: &#0; is a parse error and
+    // must become U+FFFD. Emitting a raw NUL into extracted page text corrupts
+    // downstream JSON/encoding consumers of the untrusted-content envelope.
+    const html = "<p>&#0; null</p>"
+    await withFetch(
+      async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+      async () => {
+        await Instance.provide({
+          directory: projectRoot,
+          fn: async () => {
+            const webfetch = await WebFetchTool.init()
+            const result = await webfetch.execute({ url: "https://93.184.216.34/page.html", format: "text" }, ctx)
+            expect(result.output).toBe("\uFFFD null")
+          },
+        })
+      },
+    )
+  })
+
+  test("remaps surrogate numeric references to U+FFFD in hex and decimal spellings", async () => {
+    // HTML5: code points 0xD800-0xDFFF are surrogates and must become U+FFFD.
+    // String.fromCodePoint does not throw for them, so the range guard alone
+    // lets lone surrogates into the extracted text.
+    const html = "<p>&#xD800; &#55296; tail</p>"
+    await withFetch(
+      async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+      async () => {
+        await Instance.provide({
+          directory: projectRoot,
+          fn: async () => {
+            const webfetch = await WebFetchTool.init()
+            const result = await webfetch.execute({ url: "https://93.184.216.34/page.html", format: "text" }, ctx)
+            expect(result.output).toBe("\uFFFD \uFFFD tail")
+          },
+        })
+      },
+    )
+  })
+
+  test("remaps only the inclusive surrogate range and NUL, keeping adjacent scalars verbatim", async () => {
+    // Boundary pins: U+D7FF (just below the surrogate range) and U+E000 (just
+    // above) are valid scalars and decode verbatim; U+DFFF remaps; hex-form
+    // NUL &#x0; remaps like decimal &#0;.
+    const html = "<p>&#xD7FF; &#xDFFF; &#xE000; &#x0;</p>"
+    await withFetch(
+      async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+      async () => {
+        await Instance.provide({
+          directory: projectRoot,
+          fn: async () => {
+            const webfetch = await WebFetchTool.init()
+            const result = await webfetch.execute({ url: "https://93.184.216.34/page.html", format: "text" }, ctx)
+            expect(result.output).toBe("\uD7FF \uFFFD \uE000 \uFFFD")
+          },
+        })
+      },
+    )
+  })
+
   test("honors a quoted charset parameter", async () => {
     // "café" in Latin-1: 0xE9 is é. A quoted charset label used to fail
     // TextDecoder construction and fall back to UTF-8 (mojibake).
