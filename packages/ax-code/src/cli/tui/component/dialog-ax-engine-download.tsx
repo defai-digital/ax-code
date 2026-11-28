@@ -1,3 +1,4 @@
+import { onCleanup } from "solid-js"
 import { useLanguage } from "@tui/context/language"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import { directoryRequestHeaders } from "@tui/util/request-headers"
@@ -118,6 +119,11 @@ export function DialogAxEngineDownload(props: {
   const uiText = useLanguage().t
 
   const downloads = useAxEngineDownloads()
+  let dismissed = false
+  onCleanup(() => {
+    dismissed = true
+  })
+
   return (
     <DialogSelect<string>
       title={`${props.offer.name} is not downloaded`}
@@ -128,12 +134,12 @@ export function DialogAxEngineDownload(props: {
           title: `Download now with ax-code (needs ~${props.offer.requiredGiB} GiB free)`,
           description: `From Hugging Face: ${props.offer.hfRepo}`,
           onSelect: (dialog) => {
-            dialog.clear()
-            // Apply the selection only once the download job is actually
-            // running — a failed start must not leave an unusable model active.
             return startAxEngineDownload(props.sdk, props.offer).then(
               () => {
-                props.onApplySelection()
+                if (!dismissed) {
+                  dialog.clear()
+                  props.onApplySelection()
+                }
                 // Start the watcher now so progress/completion toasts and the
                 // prompt chip pick the job up on the next poll tick.
                 downloads.refresh()
@@ -143,6 +149,7 @@ export function DialogAxEngineDownload(props: {
                 })
               },
               (error: unknown) => {
+                if (!dismissed) dialog.clear()
                 props.toast.show({
                   variant: "error",
                   message: error instanceof Error ? error.message : "Failed to start the model download",
