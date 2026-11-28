@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createEffect, createMemo, createSignal } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useLocal } from "@tui/context/local"
 import { useSync } from "@tui/context/sync"
 import { map, pipe, flatMap, entries, filter, sort, sortBy, take } from "remeda"
@@ -40,6 +40,8 @@ export function DialogModel(props: { providerID?: string }) {
   const sdk = useSDK()
   const toast = useToast()
   const [query, setQuery] = createSignal("")
+  let selection = 0
+  onCleanup(() => selection++)
 
   // Managed AX Engine models are listed before their weights exist locally.
   // Annotate picker entries with the catalog fit state ("Not downloaded",
@@ -62,6 +64,7 @@ export function DialogModel(props: { providerID?: string }) {
   }
 
   function selectModel(value: { providerID: string; modelID: string }) {
+    const request = ++selection
     const apply = () => local.model.set(value, { recent: true })
     if (value.providerID !== AX_ENGINE_PROVIDER_ID) {
       dialog.clear()
@@ -73,17 +76,15 @@ export function DialogModel(props: { providerID?: string }) {
     // message fail with MODEL_NOT_PREPARED. Any probe failure falls back to
     // plain selection — the offer is a convenience, never a gate.
     void fetchAxEngineDownloadOffer(sdk, value.modelID)
+      .catch(() => undefined)
       .then((offer) => {
+        if (request !== selection) return
         if (!offer) {
           dialog.clear()
           apply()
           return
         }
         dialog.replace(() => <DialogAxEngineDownload offer={offer} sdk={sdk} toast={toast} onApplySelection={apply} />)
-      })
-      .catch(() => {
-        dialog.clear()
-        apply()
       })
   }
 
@@ -104,7 +105,7 @@ export function DialogModel(props: { providerID?: string }) {
         const provider = sync.data.provider.find((x) => x.id === item.providerID)
         if (!provider || !Object.hasOwn(provider.models, item.modelID)) return []
         const model = provider.models[item.modelID]
-        if (!model) return []
+        if (!model || model.status === "deprecated") return []
         const display = modelDisplayInfo(item.modelID, model)
         const blockReason = modelMemoryBlockReason(provider.id, model) ?? axEngineAnnotation(provider.id, model.id)
         return [
@@ -141,7 +142,9 @@ export function DialogModel(props: { providerID?: string }) {
           provider.models,
           entries(),
           filter(([_, info]) => info.status !== "deprecated"),
-          filter(([_, info]) => modelSelectableForProvider(provider.id, info)),
+          filter(
+            ([_, info]) => modelSelectableForProvider(provider.id, info) || !!modelMemoryBlockReason(provider.id, info),
+          ),
           filter(([_, info]) => (props.providerID ? info.providerID === props.providerID : true)),
           map(([model, info]) => {
             const display = modelDisplayInfo(model, info)

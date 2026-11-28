@@ -72,6 +72,8 @@ download disk budget, and Swift MXFP4 (`swift-1.5-qwen3.8-27b-axq-mxfp4`) has a
 24 GiB download disk budget. Larger packs have their own requirements. Check
 `fit` in `ax-code providers ax-engine models --json` for the current machine,
 which accounts for local model files, memory, disk, and runtime readiness.
+The terminal model picker disables models that require more unified memory than
+the machine has and displays each model's minimum requirement.
 
 Before managed activation, AX Code checks the active AX Engine model's text and structured tool contract. A `verification-required` state means preparation is complete but that live contract has not been established. Repository names or MTP sidecars alone do not prove reasoning, vision, MTP acceleration, or multi-turn coding quality.
 

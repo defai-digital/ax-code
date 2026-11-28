@@ -7,6 +7,7 @@ export type CodexFamilySource = {
   name?: string
   family?: string
   release_date?: string
+  status?: string
 }
 
 export function codexFamilyId(input: { id?: string; family?: string }): string | undefined {
@@ -28,7 +29,8 @@ export function codexDisplayName(name: string | undefined, fallback: string): st
 }
 
 export function latestCodexFamilyModels<T extends CodexFamilySource>(models: Record<string, T>): T[] {
-  return latestFamilyModels(models, FAMILY_ORDER, codexFamilyId, compareCodexFamilyModels)
+  const candidates = Object.fromEntries(Object.entries(models).filter(([, model]) => model.status !== "deprecated"))
+  return latestFamilyModels(candidates, FAMILY_ORDER, codexFamilyId, compareCodexFamilyModels)
 }
 
 export function codexFallbackModels(): Array<

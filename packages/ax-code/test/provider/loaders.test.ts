@@ -473,7 +473,7 @@ describe("CLI default discovery", () => {
     expect(cliDefaultMarks(provider.models)).toEqual(["kimi-code/k3"])
   })
 
-  function catalogModel(id: string, name: string, family: string, releaseDate: string) {
+  function catalogModel(id: string, name: string, family: string, releaseDate: string): ModelsDev.Model {
     return {
       id,
       name,
@@ -481,11 +481,62 @@ describe("CLI default discovery", () => {
       release_date: releaseDate,
       attachment: true,
       reasoning: true,
+      temperature: false,
       tool_call: true,
       limit: { context: 200_000, output: 32_000 },
       modalities: { input: ["text", "image"], output: ["text"] },
     }
   }
+
+  test("Codex fallback skips retired catalog models but keeps models listed by Codex itself", async () => {
+    await using tmp = await tmpdir()
+    const retiredModel = "gpt-6-astra"
+    const snapshot: Awaited<ReturnType<typeof ModelsDev.get>> = {
+      openai: {
+        id: "openai",
+        name: "OpenAI",
+        env: [],
+        models: {
+          [retiredModel]: {
+            ...catalogModel(retiredModel, "GPT-6 Astra", "gpt-astra", "2026-09-04"),
+            status: "deprecated",
+          },
+        },
+      },
+    }
+    await prepareCli(tmp, "codex-cli", snapshot)
+
+    const fallback = await discoverCli("codex-cli")
+    expect(fallback.discovered[retiredModel]).toBeUndefined()
+    expect(fallback.discovered["gpt-5.6"]).toBeDefined()
+
+    await mkdir(path.join(tmp.path, ".codex"))
+    await writeFile(
+      path.join(tmp.path, ".codex", "models_cache.json"),
+      JSON.stringify({ models: [{ slug: retiredModel, visibility: "list" }] }),
+    )
+    const native = await discoverCli("codex-cli")
+    expect(native.discovered[retiredModel]?.api.id).toBe(retiredModel)
+    expect(native.discovered["gpt-5.6"]).toBeUndefined()
+  })
+
+  test("Codex discovery keeps catalog metadata for a configured model outside the fallback families", async () => {
+    await using tmp = await tmpdir()
+    const id = "gpt-5.3-codex"
+    const model = {
+      ...catalogModel(id, "GPT-5.3 Codex", "gpt-codex", "2026-02-05"),
+      limit: { context: 400_000, output: 128_000 },
+    }
+    const snapshot: Awaited<ReturnType<typeof ModelsDev.get>> = {
+      openai: { id: "openai", name: "OpenAI", env: [], models: { [id]: model } },
+    }
+    await prepareCli(tmp, "codex-cli", snapshot)
+    await mkdir(path.join(tmp.path, ".codex"))
+    await writeFile(path.join(tmp.path, ".codex", "config.toml"), `model = "${id}"\n`)
+
+    const { discovered } = await discoverCli("codex-cli")
+    expect(discovered[id]).toMatchObject({ name: model.name, limit: model.limit, options: { cliDefault: true } })
+  })
 
   const CLAUDE_CATALOG = {
     anthropic: {

@@ -779,11 +779,10 @@ async function codexCliFamilyModels(
   if (!base) return {}
   const snapshot = await ModelsDev.get()
   const catalog = collectCodexCatalog(snapshot)
+  const metadata = { ...snapshot.openai?.models, ...catalog }
   const native = await readNativeCliModels("codex-cli")
   const models: Record<string, Provider.Model> =
-    native.length > 0
-      ? nativeCliModels(base, native, { ...snapshot.openai?.models, ...catalog }, "codex-cli", codexFamilyId)
-      : {}
+    native.length > 0 ? nativeCliModels(base, native, metadata, "codex-cli", codexFamilyId) : {}
   if (native.length === 0) {
     for (const item of latestCodexFamilyModels(catalog)) {
       models[item.id] = overlayCliCatalogModel(
@@ -795,14 +794,15 @@ async function codexCliFamilyModels(
       )
     }
   }
-  if (resolved && resolved !== "codex-cli" && !models[resolved] && catalog[resolved]) {
-    const item = catalog[resolved]!
+  if (resolved && resolved !== "codex-cli" && !models[resolved] && Object.hasOwn(metadata, resolved)) {
+    const item = metadata[resolved]!
     models[resolved] = overlayCliCatalogModel(
       base,
       item,
       "codex-cli",
       codexDisplayName(item.name, resolved),
       codexFamilyId({ id: item.id, family: item.family }),
+      resolved,
     )
   } else if (resolved && resolved !== "codex-cli" && !models[resolved]) {
     const id = ModelID.make(resolved)
