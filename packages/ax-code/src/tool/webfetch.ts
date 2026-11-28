@@ -304,7 +304,7 @@ function decodeHtmlEntities(input: string): string {
     apos: "'",
     nbsp: " ",
   }
-  return input.replace(/&(#[xX]?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, body: string) => {
+  return input.replace(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, body: string) => {
     if (body[0] === "#") {
       const codePoint = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
       // Guard the full Unicode range — `String.fromCodePoint` throws RangeError
@@ -313,7 +313,10 @@ function decodeHtmlEntities(input: string): string {
         ? String.fromCodePoint(codePoint)
         : match
     }
-    return named[body.toLowerCase()] ?? match
+    const key = body.toLowerCase()
+    // Own-property check: a plain lookup resolves inherited Object.prototype
+    // members such as `constructor` and stringifies them into the output.
+    return Object.hasOwn(named, key) ? named[key] : match
   })
 }
 

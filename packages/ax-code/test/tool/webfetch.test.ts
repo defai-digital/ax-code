@@ -227,6 +227,47 @@ describe("tool.webfetch", () => {
     )
   })
 
+  test("leaves prototype-named entities literal instead of decoding Object.prototype members", async () => {
+    // `&constructor;` is not a named entity. A plain-object lookup resolves it
+    // to Object.prototype.constructor, which String.replace then stringifies
+    // into the extracted text ("function Object() { [native code] }").
+    // Unknown entities must stay literal, like `&#9999999999;`.
+    const html = "<p>&constructor; &CONSTRUCTOR; &amp;</p>"
+    await withFetch(
+      async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+      async () => {
+        await Instance.provide({
+          directory: projectRoot,
+          fn: async () => {
+            const webfetch = await WebFetchTool.init()
+            const result = await webfetch.execute({ url: "https://93.184.216.34/page.html", format: "text" }, ctx)
+            expect(result.output).toBe("&constructor; &CONSTRUCTOR; &")
+          },
+        })
+      },
+    )
+  })
+
+  test("does not swallow trailing text when a decimal entity contains hex digits", async () => {
+    // `&#12ab;` is not a valid decimal reference: only `12` is numeric. The
+    // decimal branch must not accept hex digits, or parseInt("12ab", 10) = 12
+    // replaces the whole match and silently drops `ab;` from the page text.
+    const html = "<p>&#12ab; &#12AB; tail</p>"
+    await withFetch(
+      async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+      async () => {
+        await Instance.provide({
+          directory: projectRoot,
+          fn: async () => {
+            const webfetch = await WebFetchTool.init()
+            const result = await webfetch.execute({ url: "https://93.184.216.34/page.html", format: "text" }, ctx)
+            expect(result.output).toBe("&#12ab; &#12AB; tail")
+          },
+        })
+      },
+    )
+  })
+
   test("honors a quoted charset parameter", async () => {
     // "café" in Latin-1: 0xE9 is é. A quoted charset label used to fail
     // TextDecoder construction and fall back to UTF-8 (mojibake).
