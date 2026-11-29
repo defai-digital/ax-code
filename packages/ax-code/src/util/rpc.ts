@@ -48,8 +48,13 @@ export namespace Rpc {
     return value as WireMessage
   }
 
-  export function parseWireMessage(data: string): WireMessage | undefined {
-    const parsed = parseJsonPayload(data)
+  /**
+   * `data` is the serialized frame, or the frame a transport already decoded
+   * while validating it (the TUI process wire). A decoded frame is used as is,
+   * so a large one is not parsed twice on the receiving thread.
+   */
+  export function parseWireMessage(data: string | WireMessage): WireMessage | undefined {
+    const parsed = typeof data === "string" ? parseJsonPayload(data) : data
     if (parsed === undefined) return undefined
     return decodeWireMessage(parsed)
   }

@@ -994,7 +994,10 @@ export async function resolveTools(input: ResolveToolsInput) {
       model: input.model,
       inputSchema: mcpTool.inputSchema,
     })
-    mcpTool.inputSchema = jsonSchema(transformed)
+    // Same shared wrapper as the registry tools above: the transformed schema
+    // is the cached object for this cache key, so the wrapper, and with it the
+    // tool surface key, stays identical across steps.
+    mcpTool.inputSchema = aiToolSchema(transformed)
     discoveryCatalog.push({ name: key, description: mcpTool.description ?? "", schema: transformed })
     // Wrap execute to add plugin hooks and format output
     mcpTool.execute = async (args, opts) => {

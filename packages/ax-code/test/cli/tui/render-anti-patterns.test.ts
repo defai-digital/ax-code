@@ -1261,6 +1261,57 @@ describe("AX Code TUI stability guardrails", () => {
     expect(reasoning).toContain('{uiText("ui.thinking")}')
   })
 
+  test("gates reasoning cleaning inside the memo and keeps it behind the paint throttle", async () => {
+    const transcript = await fs.readFile(TRANSCRIPT_VIEW_SRC, "utf8")
+    const start = transcript.indexOf("function ReasoningPart")
+    const end = transcript.indexOf("function TextPart", start)
+    const reasoning = transcript.slice(start, end)
+
+    // Solid memos recompute eagerly even when nothing reads them (pinned in
+    // test/cli/tui/unobserved-memo.test.ts). So the throttle has to sit between
+    // the store text and the cleaning, and the hidden-thinking check has to
+    // return before the painted text is read, inside the same memo. A check in
+    // `visible` alone left every hidden part cleaning at paint rate, and an
+    // eager `display` memo re-split the text on each paint although only the
+    // finished branch renders it.
+    const throttle = reasoning.indexOf("createStreamPaintThrottle({")
+    const content = reasoning.indexOf("const content = createMemo(() => {")
+    const visible = reasoning.indexOf("const visible = createMemo(() => {")
+    expect(throttle).toBeGreaterThan(-1)
+    expect(content).toBeGreaterThan(throttle)
+    expect(visible).toBeGreaterThan(content)
+    expect(reasoning.slice(throttle, content)).toContain("text: () => props.part.text")
+    const contentBody = reasoning.slice(content, visible)
+    // The return itself, not merely the call: a bare `ctx.showThinking()` that
+    // fell through would still clean the text.
+    const gate = 'if (!ctx.showThinking()) return ""'
+    expect(contentBody).toContain(gate)
+    expect(contentBody.indexOf(gate)).toBeLessThan(contentBody.indexOf("paintedRaw()"))
+    // A finished part is cleaned from its own text: the throttled copy is only
+    // updated by the paint effect, which runs after this memo, so reading it at
+    // the finalize swap saw the previous (possibly empty) paint and dropped the
+    // block for a frame.
+    expect(contentBody).toContain("props.part.time.end !== undefined ? props.part.text : paintedRaw()")
+    expect(reasoning).not.toContain("const display = createMemo(")
+    expect(reasoning).toContain("display={codeDisplayView(")
+  })
+
+  test("blends the autonomous pulse only for the live text part", async () => {
+    const transcript = await fs.readFile(TRANSCRIPT_VIEW_SRC, "utf8")
+    const start = transcript.indexOf("const autonomousBg = createMemo(() => {")
+    expect(start).toBeGreaterThan(-1)
+    const body = transcript.slice(start, transcript.indexOf("})", start))
+
+    // pulsePhase is one module-level signal shared by every mounted TextPart,
+    // and Solid memos recompute eagerly even without readers. An ungated memo
+    // blended a color at 10 Hz in every historical part of the transcript
+    // while any autonomous answer was live. Pinned as the return itself, which
+    // has to come before the signal is read.
+    const gate = "if (!isLiveAutonomous()) return undefined"
+    expect(body).toContain(gate)
+    expect(body.indexOf(gate)).toBeLessThan(body.indexOf("pulsePhase()"))
+  })
+
   test("keeps the footer A/X pixel morph owned by the footer component", async () => {
     const prompt = await fs.readFile(PROMPT_SRC, "utf8")
     const footer = await fs.readFile(FOOTER_ANIMATION_SRC, "utf8")

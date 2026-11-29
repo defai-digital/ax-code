@@ -52,4 +52,25 @@ describe("tui transcript fold policy", () => {
     expect(view.hiddenLines).toBe(0)
     expect(view.visibleText).toBe(lines.join("\n"))
   })
+
+  test("an unfolded view returns the source text itself instead of rejoining its lines", () => {
+    class Counting extends Array<string> {
+      joins = 0
+      override join(separator?: string): string {
+        this.joins++
+        return super.join(separator)
+      }
+    }
+    const plain = longLines(TRANSCRIPT_FOLD_LINE_LIMIT + 2000)
+    const text = plain.join("\n")
+    const lines = new Counting(...plain)
+    // The caller split `text` into `lines` right before; rejoining them made a
+    // second copy of a long reply on every streaming paint of an unfolded part.
+    const view = transcriptFoldView({ lines, text, finalAtMount: false, userFold: undefined })
+
+    expect(view.folded).toBe(false)
+    expect(view.foldable).toBe(true)
+    expect(view.visibleText).toBe(text)
+    expect(lines.joins).toBe(0)
+  })
 })

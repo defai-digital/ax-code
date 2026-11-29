@@ -40,6 +40,62 @@ describe("createPartWriteBatcher", () => {
     expect(batcher.pendingCount()).toBe(0)
   })
 
+  test("forceImmediate of the final value waits for the dequeued progress write of the same part", async () => {
+    const order: string[] = []
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const batcher = createPartWriteBatcher<{ id: string; text: string }>({
+      write: async (part) => {
+        if (part.text === "progress") {
+          order.push("progress:start")
+          await gate
+          order.push("progress:end")
+        } else {
+          order.push(part.text)
+        }
+      },
+      onError: () => undefined,
+      schedule: () => ({ clear: () => undefined }),
+    })
+    // A progress write of the part already dequeued and still running...
+    const progress = batcher.forceImmediate({ id: "p1", text: "progress" })
+    // ...and a coalesced snapshot of it, superseded by the final value.
+    batcher.schedule({ id: "p1", text: "stale" })
+    const final = batcher.forceImmediate({ id: "p1", text: "final" })
+    try {
+      expect(batcher.pendingCount()).toBe(0)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      // The final write does not start beside the progress write.
+      expect(order).toEqual(["progress:start"])
+    } finally {
+      // Always open the gate, so both writes settle even after a failed assertion.
+      release()
+    }
+    await Promise.all([progress, final])
+    await batcher.flush()
+    // The stale snapshot is never written, and the final value lands after
+    // the progress write, never before it.
+    expect(order).toEqual(["progress:start", "progress:end", "final"])
+  })
+
+  test("forceImmediate hands its option to the write", async () => {
+    const options: Array<unknown> = []
+    const batcher = createPartWriteBatcher<{ id: string }>({
+      write: (_part, mode) => {
+        options.push(mode)
+      },
+      onError: () => undefined,
+      schedule: () => ({ clear: () => undefined }),
+    })
+    await batcher.forceImmediate({ id: "p1" }, { silent: true })
+    await batcher.forceImmediate({ id: "p2" })
+    await batcher.flush()
+    // `write` decides what a silent write is; the batcher only forwards it.
+    expect(options).toEqual([{ silent: true }, undefined])
+  })
+
   test("flush drains every pending part", async () => {
     const writes: string[] = []
     const batcher = createPartWriteBatcher<{ id: string; text: string }>({

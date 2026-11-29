@@ -43,6 +43,40 @@ describe("Truncate", () => {
       expect(result.content).toBe(content)
     })
 
+    test("does not report a trailing newline one byte over the budget as truncated", async () => {
+      // Every line fits; only the newline that ends the last line exceeds the
+      // budget. This was reported as "...0 lines truncated..." and replaced by
+      // a longer marker that also pointed at a spill file holding the same text.
+      const content = "a".repeat(2048) + "\n"
+      for (const direction of ["head", "tail"] as const) {
+        const result = await Truncate.output(content, { maxBytes: 2048, direction })
+
+        expect(result.truncated).toBe(false)
+        expect(result.content).toBe(content)
+      }
+    })
+
+    test("does not count a trailing CRLF against the byte budget", async () => {
+      // A body that exactly fills the budget: the same text ending in LF was
+      // returned whole, the CRLF spelling was spilled to a file and cut.
+      const content = "a".repeat(2048) + "\r\n"
+      for (const direction of ["head", "tail"] as const) {
+        const result = await Truncate.output(content, { maxBytes: 2048, direction })
+
+        expect(result.truncated).toBe(false)
+        expect(result.content).toBe(content)
+      }
+    })
+
+    test("does not spend preview budget on the CR of a CRLF ending", async () => {
+      // The last line alone fills the budget. Its CR belongs to the dropped
+      // line ending and used to push one real character out of the preview.
+      const result = await Truncate.output("first\r\nlast\r\n", { maxBytes: 4, direction: "tail" })
+
+      expect(result.truncated).toBe(true)
+      expect(result.content.endsWith("last")).toBe(true)
+    })
+
     test("truncates by line count", async () => {
       const lines = Array.from({ length: 100 }, (_, i) => `line${i}`).join("\n")
       const result = await Truncate.output(lines, { maxLines: 10 })

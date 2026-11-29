@@ -259,11 +259,12 @@ export function backendProcessCommand(commandArgs = ["tui-backend", "--stdio"]) 
   }
 }
 
-function isBackendProtocolMessage(line: string) {
+function decodeBackendProtocolMessage(line: string): Rpc.WireMessage | undefined {
   const parsed = parseTuiJsonPayload(line)
-  if (!parsed || typeof parsed !== "object") return false
+  if (!parsed || typeof parsed !== "object") return undefined
   const type = (parsed as { type?: unknown }).type
-  return type === "rpc.result" || type === "rpc.error" || type === "rpc.event"
+  if (type !== "rpc.result" && type !== "rpc.error" && type !== "rpc.event") return undefined
+  return Rpc.decodeWireMessage(parsed)
 }
 
 // A single RPC result includes the serialized transcript, including tool output.
@@ -389,7 +390,8 @@ export function createProcessWire(child: any, target: string): RpcWireTarget {
       bufferedBytes = 0
       offset = index + 1
       if (!line.trim()) continue
-      if (!isBackendProtocolMessage(line)) {
+      const frame = decodeBackendProtocolMessage(line)
+      if (!frame) {
         DiagnosticLog.recordProcess("tui.backendProtocolNoise", {
           target,
           length: line.length,
@@ -400,7 +402,10 @@ export function createProcessWire(child: any, target: string): RpcWireTarget {
         })
         continue
       }
-      wire.onmessage?.({ data: line } as MessageEvent<any>)
+      // Hand over the decoded frame: Rpc.client would otherwise parse the same
+      // line a second time on this thread, doubling the JSON cost of every
+      // event and of multi-MiB transcript replies.
+      wire.onmessage?.({ data: frame } as MessageEvent<any>)
     }
   })
   child.stderr?.setEncoding("utf8")

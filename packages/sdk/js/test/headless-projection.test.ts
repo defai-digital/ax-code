@@ -66,4 +66,73 @@ describe("headless projection complete snapshots", () => {
 
     expect(state.vcs).toEqual({ branch: "dev" })
   })
+
+  test("a delta queued behind the terminal snapshot does not re-extend a finished part", () => {
+    type Part = { id: string; messageID: string; type?: string; text?: string; time?: { start: number; end?: number } }
+    const state = createHeadlessProjectionState<
+      { id: string },
+      undefined,
+      undefined,
+      undefined,
+      { id: string; sessionID: string },
+      Part
+    >()
+
+    send(state, {
+      type: "message.part.updated",
+      properties: { part: { id: "prt_1", messageID: "msg_1", type: "text", text: "" } },
+    })
+    send(state, {
+      type: "message.part.delta",
+      properties: { sessionID: "ses_1", messageID: "msg_1", partID: "prt_1", field: "text", delta: "abc", offset: 0 },
+    })
+    // The processor trims trailing whitespace and publishes the final part
+    // while the batch holding that whitespace is still in delivery.
+    send(state, {
+      type: "message.part.updated",
+      properties: {
+        part: { id: "prt_1", messageID: "msg_1", type: "text", text: "abc", time: { start: 1, end: 2 } },
+      },
+    })
+    send(state, {
+      type: "message.part.delta",
+      properties: { sessionID: "ses_1", messageID: "msg_1", partID: "prt_1", field: "text", delta: "   ", offset: 3 },
+    })
+
+    expect(state.part["msg_1"]?.[0]?.text).toBe("abc")
+  })
+
+  test("a delta queued behind a completion-hook rewrite does not corrupt the final text", () => {
+    type Part = { id: string; messageID: string; type?: string; text?: string; time?: { start: number; end?: number } }
+    const state = createHeadlessProjectionState<
+      { id: string },
+      undefined,
+      undefined,
+      undefined,
+      { id: string; sessionID: string },
+      Part
+    >()
+
+    send(state, {
+      type: "message.part.updated",
+      properties: { part: { id: "prt_1", messageID: "msg_1", type: "text", text: "" } },
+    })
+    send(state, {
+      type: "message.part.delta",
+      properties: { sessionID: "ses_1", messageID: "msg_1", partID: "prt_1", field: "text", delta: "a", offset: 0 },
+    })
+    // experimental.text.complete replaced the whole streamed text.
+    send(state, {
+      type: "message.part.updated",
+      properties: {
+        part: { id: "prt_1", messageID: "msg_1", type: "text", text: "X", time: { start: 1, end: 2 } },
+      },
+    })
+    send(state, {
+      type: "message.part.delta",
+      properties: { sessionID: "ses_1", messageID: "msg_1", partID: "prt_1", field: "text", delta: "bc", offset: 1 },
+    })
+
+    expect(state.part["msg_1"]?.[0]?.text).toBe("X")
+  })
 })

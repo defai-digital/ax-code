@@ -59,7 +59,7 @@ describe("tui process RPC wire", () => {
     const frame = JSON.stringify({ type: "rpc.event", event: "message", data: "x".repeat(600_000) })
     child.stdout.emit("data", frame + "\n" + frame + "\n")
     expect(received).toHaveBeenCalledTimes(2)
-    expect(received.mock.calls.map(([event]) => event.data)).toEqual([frame, frame])
+    expect(received.mock.calls.map(([event]) => event.data)).toEqual([JSON.parse(frame), JSON.parse(frame)])
   })
 
   test("rejects pending RPC calls as soon as the backend child exits", () => {
@@ -73,6 +73,28 @@ describe("tui process RPC wire", () => {
     expect(onWireDeath).toHaveBeenCalledOnce()
     expect(wire.onmessage).toBeNull()
     expect(wire.onWireDeath).toBeNull()
+  })
+
+  test("decodes each backend frame once on the TUI thread and still delivers it", () => {
+    const child = createChild()
+    const wire = createProcessWire(child, "test-backend")
+    // The real client handler is the consumer that used to parse the line again.
+    const client = Rpc.client<{ fetch(input: undefined): Promise<void> }>(wire)
+    const delivered = vi.fn()
+    client.on("message", delivered)
+    const parse = vi.spyOn(JSON, "parse")
+    try {
+      // A large event frame, as a tool snapshot or transcript reply produces.
+      const payload = "x".repeat(100_000)
+      const frame = JSON.stringify({ type: "rpc.event", event: "message", data: payload })
+      child.stdout.emit("data", `${frame}\n`)
+      expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length > 50_000)).toHaveLength(1)
+      // Decoding once must not drop the frame on the way to the subscriber.
+      expect(delivered).toHaveBeenCalledOnce()
+      expect(delivered).toHaveBeenCalledWith(payload)
+    } finally {
+      parse.mockRestore()
+    }
   })
 
   test("rejects pending calls immediately when an individual frame exceeds the limit", async () => {
@@ -98,7 +120,7 @@ describe("tui process RPC wire", () => {
     child.stdout.emit("data", '\nnoise\n{"type":"rpc.event","event":"first"}\r\n{"type":')
     expect(received).toHaveBeenCalledOnce()
     child.stdout.emit("data", '"rpc.event","event":"second"}\n')
-    expect(received.mock.calls.map(([event]) => JSON.parse(event.data).event)).toEqual(["first", "second"])
+    expect(received.mock.calls.map(([event]) => event.data.event)).toEqual(["first", "second"])
   })
 
   test("rejects pending calls on stdout stream failure", async () => {

@@ -20,6 +20,7 @@ import { tmpdir } from "../fixture/fixture"
 import * as ImageResize from "../../src/session/image-resize"
 import { preparePromptRequest } from "../../src/session/prompt/prompt-request-build"
 import { Recorder } from "../../src/replay/recorder"
+import { Snapshot } from "../../src/snapshot"
 import { DesktopBrowser } from "../../src/mcp/desktop-browser"
 import { PassThrough } from "node:stream"
 import { streamText, type ModelMessage } from "ai"
@@ -32,6 +33,7 @@ import { TokenEstimate } from "../../src/provider/token-estimate"
 import { ObservedWindow } from "../../src/provider/observed-window"
 import { SessionCompaction } from "../../src/session/compaction"
 import { completionClamp } from "../../src/session/compaction-budget"
+import { StreamRepetition } from "../../src/session/stream-repetition"
 import {
   maybeScheduleUsageCompaction,
   maybeSchedulePreflightCompaction,
@@ -837,9 +839,11 @@ describe("session.processor", () => {
     // persistFinalizedInFlightParts was removed — part finalization is now
     // inlined into the single final DB transaction (BUG-5).
     expect(src).not.toContain("persistFinalizedInFlightParts")
-    // The final transaction must write finalized parts alongside other cleanup,
-    // using the synchronous writers so a failed row write throws and rolls the
-    // batch back instead of rejecting in the background after it commits.
+    // The final transaction must write every finalized part alongside other
+    // cleanup, using the synchronous writers so a failed row write throws and
+    // rolls the batch back instead of rejecting in the background after it
+    // commits. A part made durable earlier was only stored (see persistEarly):
+    // this write is also the one and only announcement of its final value.
     expect(src).toContain("for (const p of finalizedParts) Session.updatePartSync(p)")
   })
 
@@ -2559,6 +2563,876 @@ describe("session.processor", () => {
           // bash: the persisted copy loses the userinfo.
           expect(fetchPart.state.input).toEqual({ url: "https://alice:[redacted]@example.com/page" })
         }
+      },
+    })
+  })
+
+  test("an output loop in reasoning does not truncate the open visible text", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const visible = Array.from({ length: 300 }, (_, i) => `Visible answer line ${i} with real content.`).join("\n")
+        expect(visible.length).toBeGreaterThan(StreamRepetition.TRUNCATED_LOOP_HEAD_CHARS)
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: visible }
+                  // A tagged thinking block can open after visible text started
+                  // (provider/think-tags.ts); only the reasoning repeats.
+                  yield { type: "reasoning-start", id: "reasoning_1" }
+                  yield {
+                    type: "reasoning-delta",
+                    id: "reasoning_1",
+                    text: "I need to recheck the same source again before I can proceed with the change.\n".repeat(100),
+                  }
+                })(),
+              }) as any,
+          }),
+        )
+        expect(await processor.process(streamInput)).toBe("stop")
+        expect(processor.message.error?.name).toBe("MessageOutputLoopError")
+        const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        // The loop was in reasoning: the valid visible answer is kept whole.
+        expect(persisted.parts.find((part) => part.type === "text")).toMatchObject({ text: visible })
+        const reasoning = persisted.parts.find((part) => part.type === "reasoning")
+        expect(reasoning?.type).toBe("reasoning")
+        if (reasoning?.type === "reasoning") {
+          expect(reasoning.text).toContain("repetitive output removed by the output-loop guard")
+        }
+      },
+    })
+  })
+
+  test("finalization persists the final value before its first await and never writes the stale snapshot", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "partial answer" }
+                  yield { type: "error", error: new Error("upstream disconnected") }
+                })(),
+              }) as any,
+          }),
+        )
+        // The stream fails with the coalesced mid-stream snapshot of the
+        // streamed text still queued. Hold the snapshot patch, the first await
+        // of finalization, past the progress window: the queued stale snapshot
+        // must not be written in the meantime, and the finalized text must
+        // already be durable, because a crash during that wait must not lose a
+        // reply the user has watched.
+        // The initial snapshot is a real git call. Resolve it at once, so the
+        // wait below covers the path under test and not the speed of git.
+        const track = vi.spyOn(Snapshot, "track").mockResolvedValue("tree")
+        let releasePatch: (() => void) | undefined
+        let tearingDown = false
+        const patch = vi.spyOn(Snapshot, "patch").mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              releasePatch = () => resolve({ hash: "", files: [] })
+              // Reached only during teardown, after a failed assertion: never hold it.
+              if (tearingDown) releasePatch()
+            }),
+        )
+        const original = Session.updatePart.force
+        const staleWrites: unknown[] = []
+        const force = vi.spyOn(Session.updatePart, "force").mockImplementation((part: MessageV2.Part) => {
+          if (part.type === "text" && part.text && part.time?.end === undefined) staleWrites.push(part)
+          return original(part)
+        })
+        const storedText = async () => {
+          const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+          return persisted.parts.find((part) => part.type === "text")
+        }
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        const pending = processor.process(streamInput)
+        // Observed from the start, so a rejection before the gate is reached
+        // never surfaces as an unhandled rejection while the test waits.
+        void pending.catch(() => undefined)
+        try {
+          await vi.waitFor(() => expect(releasePatch).toBeDefined())
+          await new Promise((resolve) => setTimeout(resolve, 400))
+          expect(staleWrites).toEqual([])
+          await vi.waitFor(async () => {
+            const text = await storedText()
+            expect(text).toMatchObject({ text: "partial answer" })
+            expect(text?.type === "text" ? text.time?.end : undefined).toBeTypeOf("number")
+          })
+          // Still inside the held patch: the message itself is not finalized yet,
+          // and the finished part is not announced yet. Only the final
+          // transaction announces it, once, as the last event of the part: an
+          // earlier announcement would let a delta batch still in delivery land
+          // behind the finished text.
+          expect(processor.message.time.completed).toBeUndefined()
+          expect(announced).toBe(0)
+          releasePatch!()
+          expect(await pending).toBe("stop")
+        } finally {
+          // Let a held patch go, so process() settles even after a failed assertion.
+          tearingDown = true
+          releasePatch?.()
+          await pending.catch(() => undefined)
+          unsubscribe()
+          force.mockRestore()
+          patch.mockRestore()
+          track.mockRestore()
+        }
+        expect(processor.message.error).toBeDefined()
+        expect(processor.message.time.completed).toBeTypeOf("number")
+        expect(staleWrites).toEqual([])
+        expect(announced).toBe(1)
+      },
+    })
+  })
+
+  test("a dequeued progress write that fails during finalization does not skip the final transaction", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "partial answer" }
+                  // Long enough for the coalescing window to fire, so the
+                  // progress snapshot is dequeued and its write is in flight.
+                  await new Promise((resolve) => setTimeout(resolve, 400))
+                  yield { type: "error", error: new Error("upstream disconnected") }
+                })(),
+              }) as any,
+          }),
+        )
+        const original = Session.updatePart.force
+        let rejectProgress: ((error: Error) => void) | undefined
+        // Set before cleanup starts: a progress write that reaches the mock
+        // after that must not open a gate nobody releases.
+        let tearingDown = false
+        const force = vi.spyOn(Session.updatePart, "force").mockImplementation((part: MessageV2.Part) => {
+          if (!tearingDown && part.type === "text" && part.text === "partial answer" && part.time?.end === undefined) {
+            return new Promise<MessageV2.Part>((_resolve, reject) => {
+              rejectProgress = reject
+            })
+          }
+          return original(part)
+        })
+        const persistedText = async () => {
+          const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+          return persisted.parts.find((part) => part.type === "text")
+        }
+        const pending = processor.process(streamInput)
+        // Observed from the start, so a rejection before the gate is reached
+        // never surfaces as an unhandled rejection while the test waits.
+        void pending.catch(() => undefined)
+        try {
+          await vi.waitFor(() => expect(rejectProgress).toBeDefined())
+          // The stream fails while the progress write is still in flight.
+          // Finalization must wait for that write instead of persisting the
+          // final value first and letting the stale one land after it.
+          await vi.waitFor(() => expect(processor.message.error).toBeDefined())
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          expect(processor.message.time.completed).toBeUndefined()
+          if ((await persistedText())?.type === "text") {
+            expect((await persistedText())?.time?.end).toBeUndefined()
+          }
+          rejectProgress!(new Error("SQLITE_IOERR: disk I/O error"))
+          expect(await pending).toBe("stop")
+        } finally {
+          // Settle the held write and refuse new gates, so process() can finish
+          // even after a failed assertion.
+          tearingDown = true
+          rejectProgress?.(new Error("test teardown"))
+          await pending.catch(() => undefined)
+          force.mockRestore()
+        }
+        // The reported failure did not skip the final transaction.
+        expect(processor.message.time.completed).toBeTypeOf("number")
+        const text = await persistedText()
+        expect(text).toMatchObject({ text: "partial answer" })
+        if (text?.type === "text") expect(text.time?.end).toBeTypeOf("number")
+      },
+    })
+  })
+
+  test("a failed announcement write on the compaction exit is made once by the final transaction", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "final words" }
+                  // The text part is still open when the step asks for compaction.
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // The silent write of the finalized text succeeds, and the write that
+        // announces it fails once, as a transient storage error does. The
+        // final transaction must then store and announce the part, once.
+        const original = Session.updatePartSync
+        let failed = false
+        const sync = vi
+          .spyOn(Session, "updatePartSync")
+          .mockImplementation((part: MessageV2.Part, options?: { publish?: boolean }) => {
+            if (
+              part.type === "text" &&
+              part.text === "final words" &&
+              part.time?.end !== undefined &&
+              options?.publish !== false &&
+              !failed
+            ) {
+              failed = true
+              throw new Error("SQLITE_IOERR: disk I/O error")
+            }
+            return original(part, options)
+          })
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        try {
+          expect(await processor.process(streamInput)).toBe("compact")
+        } finally {
+          unsubscribe()
+          sync.mockRestore()
+          overflow.mockRestore()
+        }
+        expect(failed).toBe(true)
+        expect(processor.message.error).toBeUndefined()
+        expect(announced).toBe(1)
+        const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const text = persisted.parts.find((part) => part.type === "text")
+        expect(text).toMatchObject({ text: "final words" })
+        if (text?.type === "text") expect(text.time?.end).toBeTypeOf("number")
+      },
+    })
+  })
+
+  test("a failed final transaction does not lose the announcement the compaction exit already made", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "final words" }
+                  // The text part is still open when the step asks for compaction.
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // The bookkeeping of the final transaction fails after the compaction
+        // exit already announced the finished part. The message update of the
+        // step before is left alone: only the final one fails.
+        const original = Session.updateMessageSync
+        const sync = vi.spyOn(Session, "updateMessageSync").mockImplementation((info: MessageV2.Info) => {
+          if (processor.message.time.completed !== undefined) throw new Error("SQLITE_IOERR: disk I/O error")
+          return original(info)
+        })
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        try {
+          await expect(processor.process(streamInput)).rejects.toThrow("SQLITE_IOERR")
+        } finally {
+          unsubscribe()
+          sync.mockRestore()
+          overflow.mockRestore()
+        }
+        // The announcement was made before the transaction ran, and the rolled
+        // back transaction made none: exactly one, and it matches what the
+        // session stores.
+        expect(announced).toBe(1)
+        const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const text = persisted.parts.find((part) => part.type === "text")
+        expect(text).toMatchObject({ text: "final words" })
+        if (text?.type === "text") expect(text.time?.end).toBeTypeOf("number")
+      },
+    })
+  })
+
+  test("the compaction exit writes the finalized parts without persisting their stale snapshots first", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "abc   " }
+                  // The text part is still open when the step asks for compaction.
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // finish-step runs a real Snapshot.patch (git) before the compaction
+        // branch. Resolve it at once, so the 250 ms progress window cannot
+        // elapse on a loaded machine: the snapshot queued by the delta is
+        // still waiting when the compaction exit supersedes it.
+        const patch = vi.spyOn(Snapshot, "patch").mockResolvedValue({ hash: "", files: [] })
+        // Every stored write of a non-empty text part, whichever way it takes:
+        // `updatePart.force` for the ones that announce, `updatePartSync` for
+        // the silent early write and for the final transaction.
+        const originalForce = Session.updatePart.force
+        const originalSync = Session.updatePartSync
+        const textWrites: Array<{ text: string; end?: number; published: boolean }> = []
+        const force = vi.spyOn(Session.updatePart, "force").mockImplementation((part: MessageV2.Part) => {
+          if (part.type === "text" && part.text)
+            textWrites.push({ text: part.text, end: part.time?.end, published: true })
+          return originalForce(part)
+        })
+        const sync = vi
+          .spyOn(Session, "updatePartSync")
+          .mockImplementation((part: MessageV2.Part, options?: { publish?: boolean }) => {
+            if (part.type === "text" && part.text) {
+              textWrites.push({ text: part.text, end: part.time?.end, published: options?.publish !== false })
+            }
+            return originalSync(part, options)
+          })
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        try {
+          expect(await processor.process(streamInput)).toBe("compact")
+        } finally {
+          unsubscribe()
+          sync.mockRestore()
+          force.mockRestore()
+          patch.mockRestore()
+          // Restored here: this file's afterEach only restores its own named
+          // spies, and a leaked overflow answer forces later tests to compact.
+          overflow.mockRestore()
+        }
+        // The finalized value is stored twice: silently when the compaction
+        // exit makes it durable, then by the announcement that follows the
+        // delta flush. A mid-stream snapshot of the still-open text used to be
+        // flushed first and published ahead of it.
+        expect(textWrites).toEqual([
+          { text: "abc", end: expect.any(Number), published: false },
+          { text: "abc", end: expect.any(Number), published: true },
+        ])
+        expect(announced).toBe(1)
+        const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const text = persisted.parts.find((part) => part.type === "text")
+        expect(text).toMatchObject({ text: "abc" })
+        if (text?.type === "text") expect(text.time?.end).toBeTypeOf("number")
+      },
+    })
+  })
+
+  test("the compaction exit drops every superseded snapshot before its first await", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "answer" }
+                  yield { type: "reasoning-start", id: "reasoning_1" }
+                  yield { type: "reasoning-delta", id: "reasoning_1", text: "thinking" }
+                  // Both parts are still open when the step asks for compaction.
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // Resolve the snapshot patch of finish-step at once, so the progress
+        // window cannot elapse on a loaded machine before the compaction exit
+        // supersedes the queued snapshot.
+        const patch = vi.spyOn(Snapshot, "patch").mockResolvedValue({ hash: "", files: [] })
+        // A slow delta subscriber, as a slow plugin hook produces, holds the
+        // delta flush until released.
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        let held = false
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartDelta, async () => {
+          held = true
+          await gate
+        })
+        const original = Session.updatePart.force
+        const staleWrites: string[] = []
+        const force = vi.spyOn(Session.updatePart, "force").mockImplementation((part: MessageV2.Part) => {
+          if ((part.type === "text" || part.type === "reasoning") && part.text && part.time?.end === undefined) {
+            staleWrites.push(`${part.type}:${part.text}`)
+          }
+          return original(part)
+        })
+        const stored = async () => MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const pending = processor.process(streamInput)
+        // Observed from the start, so a rejection before the gate is reached
+        // never surfaces as an unhandled rejection while the test waits.
+        void pending.catch(() => undefined)
+        try {
+          await vi.waitFor(() => expect(held).toBe(true))
+          // While the flush is held, the stale snapshots must not be written,
+          // and both parts must already hold their final text durably: a crash
+          // in this window must not lose what the user has watched.
+          await vi.waitFor(async () => {
+            const persisted = await stored()
+            expect(persisted.parts.find((part) => part.type === "text")).toMatchObject({
+              text: "answer",
+              time: expect.objectContaining({ end: expect.any(Number) }),
+            })
+            expect(persisted.parts.find((part) => part.type === "reasoning")).toMatchObject({
+              text: "thinking",
+              time: expect.objectContaining({ end: expect.any(Number) }),
+            })
+          })
+          expect(staleWrites).toEqual([])
+          release()
+          expect(await pending).toBe("compact")
+        } finally {
+          // Open the gate, so process() can finish even after a failed assertion.
+          release()
+          await pending.catch(() => undefined)
+          force.mockRestore()
+          unsubscribe()
+          patch.mockRestore()
+          overflow.mockRestore()
+        }
+        expect(staleWrites).toEqual([])
+      },
+    })
+  })
+
+  test.each(["interrupted", "compaction"] as const)(
+    "a finalized text part is announced once on the %s exit",
+    async (exit) => {
+      await using tmp = await tmpdir({ git: true })
+      await Instance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const { processor, streamInput } = await createProcessorFixture(
+            tmp.path,
+            processorDependencies({
+              stream: async () =>
+                ({
+                  fullStream: (async function* () {
+                    yield { type: "start" }
+                    yield { type: "start-step" }
+                    yield { type: "text-start", id: "text_1" }
+                    yield { type: "text-delta", id: "text_1", text: "final words" }
+                    if (exit === "interrupted") {
+                      yield { type: "error", error: new Error("upstream disconnected") }
+                      return
+                    }
+                    yield {
+                      type: "finish-step",
+                      finishReason: "stop",
+                      usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                    }
+                    yield { type: "finish" }
+                  })(),
+                }) as any,
+            }),
+          )
+          const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(exit === "compaction")
+          let announced = 0
+          const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+            if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+          })
+          try {
+            expect(await processor.process(streamInput)).toBe(exit === "compaction" ? "compact" : "stop")
+          } finally {
+            unsubscribe()
+            overflow.mockRestore()
+          }
+          // The early write and the final transaction must not both announce
+          // it: a consumer that prints finished text (ax-code run) would print
+          // the reply twice.
+          expect(announced).toBe(1)
+        },
+      })
+    },
+  )
+
+  test("a failed early write on the compaction exit does not fail the turn", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "final words" }
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // The silent early write of the finalized text fails once, as a
+        // transient storage error does. Only that write fails: a progress
+        // snapshot would not reach the path this test pins. The failure must
+        // not surface as a model failure of the turn, and the final
+        // transaction must store the part and announce it once.
+        const original = Session.updatePartSync
+        let failed = false
+        const sync = vi
+          .spyOn(Session, "updatePartSync")
+          .mockImplementation((part: MessageV2.Part, options?: { publish?: boolean }) => {
+            if (
+              part.type === "text" &&
+              part.text === "final words" &&
+              part.time?.end !== undefined &&
+              options?.publish === false &&
+              !failed
+            ) {
+              failed = true
+              throw new Error("SQLITE_IOERR: disk I/O error")
+            }
+            return original(part, options)
+          })
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        try {
+          expect(await processor.process(streamInput)).toBe("compact")
+        } finally {
+          unsubscribe()
+          sync.mockRestore()
+          overflow.mockRestore()
+        }
+        expect(failed).toBe(true)
+        expect(processor.message.error).toBeUndefined()
+        const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const text = persisted.parts.find((part) => part.type === "text")
+        expect(text).toMatchObject({ text: "final words" })
+        if (text?.type === "text") expect(text.time?.end).toBeTypeOf("number")
+        expect(announced).toBe(1)
+      },
+    })
+  })
+
+  test("the compaction exit announces a finished part only after its last delta", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        // The stream waits until the slow subscriber below holds the first
+        // delta batch, so the second batch is sure to queue behind it.
+        let firstBatchHeld: () => void = () => undefined
+        const held = new Promise<void>((resolve) => {
+          firstBatchHeld = resolve
+        })
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({
+            stream: async () =>
+              ({
+                fullStream: (async function* () {
+                  yield { type: "start" }
+                  yield { type: "start-step" }
+                  yield { type: "text-start", id: "text_1" }
+                  yield { type: "text-delta", id: "text_1", text: "abc" }
+                  await held
+                  yield { type: "text-delta", id: "text_1", text: "def   " }
+                  // The text part is still open when the step asks for compaction.
+                  yield {
+                    type: "finish-step",
+                    finishReason: "stop",
+                    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+                  }
+                  yield { type: "finish" }
+                })(),
+              }) as any,
+          }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        // Resolve the snapshot patch of finish-step at once: the sync point
+        // below must not wait on git.
+        const patch = vi.spyOn(Snapshot, "patch").mockResolvedValue({ hash: "", files: [] })
+        const storedEnd = async () => {
+          const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+          const text = persisted.parts.find((part) => part.type === "text")
+          return text?.type === "text" ? text.time?.end : undefined
+        }
+        // A slow delta subscriber, as a slow plugin hook produces, holds the
+        // first batch, so the second one is not published until it is released.
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const events: string[] = []
+        const unsubscribeDelta = Bus.subscribe(MessageV2.Event.PartDelta, async (event) => {
+          events.push(`delta:${event.properties.delta}`)
+          if (events.length === 1) {
+            firstBatchHeld()
+            await gate
+          }
+        })
+        const unsubscribeUpdated = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          const part = event.properties.part
+          if (part.type === "text" && part.time?.end !== undefined) events.push("finished")
+        })
+        const pending = processor.process(streamInput)
+        // Observed from the start, so a rejection before the gate is reached
+        // never surfaces as an unhandled rejection while the test waits.
+        void pending.catch(() => undefined)
+        try {
+          await vi.waitFor(() => expect(events).toEqual(["delta:abc"]))
+          // The compaction exit has made the finished value durable and now
+          // waits in its delta flush for the held batch.
+          await vi.waitFor(async () => expect(await storedEnd()).toBeTypeOf("number"))
+          // Not announced yet: the snapshot that finishes the part must be its
+          // last event. A consumer that appends deltas would otherwise put the
+          // trimmed whitespace back behind the final text.
+          expect(events).toEqual(["delta:abc"])
+          release()
+          expect(await pending).toBe("compact")
+        } finally {
+          // Open both gates, so process() can finish even after a failed assertion.
+          firstBatchHeld()
+          release()
+          await pending.catch(() => undefined)
+          unsubscribeDelta()
+          unsubscribeUpdated()
+          patch.mockRestore()
+          overflow.mockRestore()
+        }
+        expect(events).toEqual(["delta:abc", "delta:def   ", "finished"])
+      },
+    })
+  })
+
+  test("a part the compaction exit finished is not altered by a failed stream close", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        let earlyEnd: number | undefined
+        // Assigned once the fixture exists; `return` below reads it through
+        // this binding.
+        let storedEnd = async (): Promise<number | undefined> => undefined
+        const fullStream = {
+          [Symbol.asyncIterator]() {
+            const events = [
+              { type: "start" },
+              { type: "start-step" },
+              { type: "text-start", id: "text_1" },
+              { type: "text-delta", id: "text_1", text: "final words" },
+              // The text part is still open when the step asks for compaction.
+              {
+                type: "finish-step",
+                finishReason: "stop",
+                usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+              },
+              { type: "finish" },
+            ]
+            let index = 0
+            return {
+              next: async () =>
+                events[index] ? { done: false, value: events[index++] } : { done: true, value: undefined },
+              // Breaking out of the loop closes the reader. Cleanup that fails
+              // (llm-impl rethrows non-Abort errors) fails the stream after the
+              // compaction exit has already stored and announced the part.
+              return: async () => {
+                earlyEnd = await storedEnd()
+                await new Promise((resolve) => setTimeout(resolve, 40))
+                throw new Error("reader cleanup failed")
+              },
+            }
+          },
+        }
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({ stream: async () => ({ fullStream }) as any }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        storedEnd = async () => {
+          const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+          const text = persisted.parts.find((part) => part.type === "text")
+          return text?.type === "text" ? text.time?.end : undefined
+        }
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        let result: string | undefined
+        try {
+          result = await processor.process(streamInput)
+        } finally {
+          unsubscribe()
+          overflow.mockRestore()
+        }
+        // Compaction was already requested, and that result is returned ahead
+        // of the recorded error.
+        expect(result).toBe("compact")
+        expect(processor.message.error).toBeDefined()
+        // The compaction exit had stored and announced the part when the close
+        // failed.
+        expect(earlyEnd).toBeTypeOf("number")
+        // The part was announced as finished before the close was attempted.
+        // The failure of that close concerns the stream, not the reply: its
+        // stored end time stays the announced one, and nothing announces it
+        // again.
+        expect(await storedEnd()).toBe(earlyEnd)
+        expect(announced).toBe(1)
+      },
+    })
+  })
+
+  test("a stream close that stalls does not withhold the finished parts of a compaction exit", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        let closing = false
+        let release!: () => void
+        const closed = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const fullStream = {
+          [Symbol.asyncIterator]() {
+            const events = [
+              { type: "start" },
+              { type: "start-step" },
+              { type: "text-start", id: "text_1" },
+              { type: "text-delta", id: "text_1", text: "final words" },
+              // The text part is still open when the step asks for compaction.
+              {
+                type: "finish-step",
+                finishReason: "stop",
+                usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+              },
+              { type: "finish" },
+            ]
+            let index = 0
+            return {
+              next: async () =>
+                events[index] ? { done: false, value: events[index++] } : { done: true, value: undefined },
+              // Breaking out of the loop closes the reader, and the processor
+              // waits for that close before its final transaction. A close that
+              // stalls holds the turn right there.
+              return: async () => {
+                closing = true
+                await closed
+                return { done: true as const, value: undefined }
+              },
+            }
+          },
+        }
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({ stream: async () => ({ fullStream }) as any }),
+        )
+        const overflow = vi.spyOn(SessionCompaction, "isOverflow").mockResolvedValue(true)
+        let announced = 0
+        const unsubscribe = Bus.subscribe(MessageV2.Event.PartUpdated, (event) => {
+          if (event.properties.part.type === "text" && event.properties.part.time?.end !== undefined) announced++
+        })
+        const pending = processor.process(streamInput)
+        void pending.catch(() => undefined)
+        try {
+          // The processor has left the stream loop and is waiting for the close.
+          await vi.waitFor(() => expect(closing).toBe(true))
+          // The finished part was announced before the close was attempted, as
+          // a consumer that only prints finished text (ax-code run) relies on.
+          expect(announced).toBe(1)
+          release()
+          expect(await pending).toBe("compact")
+        } finally {
+          // Open the gate, so process() can finish even after a failed assertion.
+          release()
+          await pending.catch(() => undefined)
+          unsubscribe()
+          overflow.mockRestore()
+        }
+        expect(announced).toBe(1)
       },
     })
   })

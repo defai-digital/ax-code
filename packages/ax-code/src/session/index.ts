@@ -1438,12 +1438,17 @@ export namespace Session {
   // See `updateMessageSync`: callers inside an open synchronous transaction use
   // this sync form so a write failure throws and rolls the transaction back
   // instead of rejecting in the background.
-  export function updatePartSync(part: MessageV2.Part): MessageV2.Part {
+  // `publish: false` stores the part without announcing it. SessionProcessor
+  // makes a finished text or reasoning part durable ahead of the final
+  // transaction, which writes it again and announces it once, after every
+  // delta of that part has been delivered.
+  export function updatePartSync(part: MessageV2.Part, options?: { publish?: boolean }): MessageV2.Part {
     SessionExecutionContext.assertWritable()
     const time = Date.now()
     const store = SessionShard.storeFor(part.sessionID, { write: true })
     store.use((db) => {
       MessageWrite.parts(db, [part], time, Date.now())
+      if (options?.publish === false) return
       store.effect(() =>
         Bus.publishDetached(MessageV2.Event.PartUpdated, {
           part: { ...part },

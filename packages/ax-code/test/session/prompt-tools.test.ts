@@ -9,6 +9,7 @@ import {
   resolveTools,
   runToolLifecycle,
   shouldBypassAgentCheck,
+  toolSurfaceKey,
   transformMcpInputSchema,
 } from "../../src/session/prompt/prompt-tools"
 import { collectMcpToolContent, collectMcpToolResult } from "../../src/session/prompt/prompt-mcp-content"
@@ -439,6 +440,54 @@ describe("session.prompt-tools", () => {
         input.tools = {}
         // The empty admitted catalog also revokes cached selections.
         expect(Object.keys(await resolveTools(input))).toEqual(["tool_search"])
+      },
+    })
+  })
+
+  test("keeps an MCP tool's schema wrapper identical across steps", async () => {
+    await using tmp = await tmpdir()
+    vi.spyOn(ToolRegistry, "tools").mockResolvedValue([])
+    vi.spyOn(MCP, "tools").mockResolvedValue({
+      remote_echo: {
+        description: "echo",
+        inputSchema: z.object({ text: z.string() }),
+        execute: vi.fn(),
+      } as any,
+    })
+    const input = {
+      agent: { name: "build", permission: [{ permission: "*", pattern: "*", action: "allow" }] } as any,
+      session: { id: "ses_mcp", permission: [] } as any,
+      model: {
+        providerID: "test-provider",
+        api: { id: "test-model", npm: "@ai-sdk/openai-compatible" },
+      } as any,
+      tools: {},
+      bypassAgentCheck: false,
+      messages: [],
+      processor: { message: { id: "msg_mcp" }, partFromToolCall: () => undefined } as any,
+    }
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const first = await resolveTools(input)
+        const second = await resolveTools(input)
+        // The per-step consumers (token estimate, ledger hash) memoize on the
+        // surface key. A fresh schema wrapper per step changed that key every
+        // time, defeating all of them whenever an MCP server was connected.
+        // The tool must be resolved both times, or the key says nothing.
+        expect(first.remote_echo).toBeDefined()
+        expect(second.remote_echo).toBeDefined()
+        expect(second.remote_echo!.inputSchema).toBe(first.remote_echo!.inputSchema)
+        const key = (tools: Record<string, any>) =>
+          toolSurfaceKey(
+            Object.entries(tools).map(([id, item]) => ({
+              id,
+              description: item.description,
+              inputSchema: item.inputSchema,
+            })),
+          )
+        expect(key(second)).toBe(key(first))
       },
     })
   })

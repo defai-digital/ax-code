@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { ModelMessage } from "ai"
+import type { ModelMessage, ToolResultPart } from "ai"
 
 /**
  * Read-only tools whose identical visible output may be replaced by a pointer to
@@ -46,6 +46,46 @@ function partialFooter(toolName: string, text: string): string | undefined {
   return undefined
 }
 
+type Evidence = {
+  hold: boolean
+  footer?: string
+  identity?: string
+  bytes: number
+  /** The inputs this entry was computed from, kept by reference. */
+  toolName: string
+  value: string
+}
+
+// What a projection needs from one tool-result text, memoized per part object.
+// MessageV2.toModelMessages runs on every agent step and its per-message
+// conversion cache hands over the same ModelMessage objects, and so the same
+// parts, for unchanged history. Without this memo each step re-scanned and
+// SHA-256 hashed every historical read/grep/glob result (O(history) per step).
+// Parts are immutable there, which that cache already relies on: a changed
+// result is a new object. The inputs are still compared by reference on a hit,
+// so an object reused with another tool name or text is recomputed.
+const evidence = new WeakMap<object, Evidence>()
+
+function evidenceOf(part: ToolResultPart): Evidence {
+  const output = part.output
+  if (output.type !== "text") return { hold: true, bytes: 0, toolName: part.toolName, value: "" }
+  const info = evidence.get(part)
+  if (info && info.toolName === part.toolName && info.value === output.value) return info
+  const text = output.value
+  const footer = partialFooter(part.toolName, text)
+  const hold = holds(part.toolName, text, footer)
+  const computed: Evidence = {
+    hold,
+    footer,
+    identity: hold ? undefined : createHash("sha256").update(`${part.toolName}\u0000${text}`).digest("hex"),
+    bytes: Buffer.byteLength(text),
+    toolName: part.toolName,
+    value: text,
+  }
+  evidence.set(part, computed)
+  return computed
+}
+
 /**
  * Operates on the final visible request, never on durable or conversion-cached
  * parts. Content-addressed by tool name plus exact output bytes, so a changed
@@ -66,25 +106,23 @@ export function projectToolEvidence(messages: ModelMessage[]): {
     const content = message.content.map((part) => {
       if (part.type !== "tool-result" || part.output.type !== "text") return part
       if (!DEDUPE_TOOLS.has(part.toolName)) return part
-      const text = part.output.value
-      const footer = partialFooter(part.toolName, text)
-      if (holds(part.toolName, text, footer)) return part
-      const identity = createHash("sha256").update(`${part.toolName}\u0000${text}`).digest("hex")
-      const prior = visible.get(identity)
+      const info = evidenceOf(part)
+      if (info.hold) return part
+      const prior = visible.get(info.identity!)
       if (prior === undefined) {
-        visible.set(identity, part.toolCallId)
+        visible.set(info.identity!, part.toolCallId)
         return part
       }
       const reference = `Exact ${part.toolName} output is already visible in tool result ${JSON.stringify(prior)}. Reuse that content; this call returned identical text.`
-      const value = footer
-        ? `${reference}\nThis is the same partial view; omitted source content is still unavailable.\n${footer}`
+      const value = info.footer
+        ? `${reference}\nThis is the same partial view; omitted source content is still unavailable.\n${info.footer}`
         : reference
       // Never regress request size: a pointer longer than the text it replaces
       // leaves the original output in place.
-      if (Buffer.byteLength(value) >= Buffer.byteLength(text)) return part
+      if (Buffer.byteLength(value) >= info.bytes) return part
       changed = true
       duplicates++
-      omittedBytes += Buffer.byteLength(text) - Buffer.byteLength(value)
+      omittedBytes += info.bytes - Buffer.byteLength(value)
       return { ...part, output: { ...part.output, value } }
     })
     return changed ? { ...message, content } : message

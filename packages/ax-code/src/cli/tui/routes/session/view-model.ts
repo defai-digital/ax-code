@@ -405,13 +405,19 @@ export function transcriptFoldView(input: {
    * matches the streamed text, which has them stripped.
    */
   hiddenRow?: (line: string) => boolean
+  /**
+   * The text `lines` was split from. An unfolded view returns it as is, so a
+   * long streamed reply is not copied again on every paint.
+   */
+  text?: string
 }): TranscriptFoldView {
   const hiddenRow = input.hiddenRow
   const rows = hiddenRow ? input.lines.filter((line) => !hiddenRow(line)).length : input.lines.length
   const foldable = rows > TRANSCRIPT_FOLD_LINE_LIMIT
   const folded = foldable && (input.userFold ?? input.finalAtMount)
-  const text = input.lines.join("\n")
-  if (!folded) return { foldable, folded: false, hiddenLines: 0, visibleText: text }
+  if (!folded) {
+    return { foldable, folded: false, hiddenLines: 0, visibleText: input.text ?? input.lines.join("\n") }
+  }
   // Keep source lines until TRANSCRIPT_FOLD_LINE_LIMIT painted rows are in.
   let end = 0
   let painted = 0

@@ -248,6 +248,14 @@ export const ReadTool = Tool.define("read", {
         }
       }
 
+      // Only regular files have content to read. Refuse everything else before
+      // any content probe or media read: the probe opens the path, and a
+      // read-only open of a FIFO that has no writer never returns. It pins a
+      // thread-pool thread and ignores the abort signal.
+      if (!stat.isFile()) {
+        throw readError("ReadUnsupportedFileTypeError", `Cannot read '${filepath}': not a regular file`)
+      }
+
       const instructions = await InstructionPrompt.resolve(ctx.messages, filepath, ctx.messageID)
 
       // Only raster formats providers accept are attachments; SVG (XML-based)

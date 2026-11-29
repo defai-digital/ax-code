@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { execFileSync } from "node:child_process"
 import { mkdir, symlink, writeFile, readFile, rm } from "fs/promises"
 import path from "path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -1134,6 +1135,30 @@ describe("tool.read binary detection", () => {
         await expect(read.execute({ filePath: path.join(tmp.path, "module.wasm") }, ctx)).rejects.toThrow(
           "Cannot read binary file",
         )
+      },
+    })
+  })
+
+  test.skipIf(process.platform === "win32")("refuses a FIFO instead of blocking on its open", async () => {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        execFileSync("mkfifo", [path.join(dir, "pipe")])
+      },
+    })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const read = await ReadTool.init()
+        // No writer ever opens the FIFO, so a blocking read-only open never
+        // returns; it would pin a thread-pool thread with no way to abort it.
+        const outcome = await Promise.race([
+          read.execute({ filePath: path.join(tmp.path, "pipe") }, ctx).then(
+            () => "resolved",
+            (error) => `rejected: ${error.name}`,
+          ),
+          sleep(3_000).then(() => "hung"),
+        ])
+        expect(outcome).toBe("rejected: ReadUnsupportedFileTypeError")
       },
     })
   })

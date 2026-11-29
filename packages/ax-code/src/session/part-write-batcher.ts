@@ -18,8 +18,11 @@ import { scheduleUnref } from "../util/timeout"
 export type PartWriteBatcher<TPart extends { id: string }> = {
   /** Schedule a force-write; later writes for the same id replace earlier ones. */
   schedule(part: TPart): void
-  /** Flush one part immediately (state transitions). */
-  forceImmediate(part: TPart): Promise<void>
+  /**
+   * Flush one part immediately (state transitions). `options.silent` is handed
+   * to `write`: a write whose event the caller publishes later itself.
+   */
+  forceImmediate(part: TPart, options?: { silent?: boolean }): Promise<void>
   /** Flush all pending writes. */
   flush(): Promise<void>
   /** Number of parts waiting for the window flush. */
@@ -29,7 +32,7 @@ export type PartWriteBatcher<TPart extends { id: string }> = {
 const MAX_WINDOW_MS = 2000
 
 export function createPartWriteBatcher<TPart extends { id: string }>(input: {
-  write: (part: TPart) => Promise<unknown> | unknown
+  write: (part: TPart, options?: { silent?: boolean }) => Promise<unknown> | unknown
   windowMs?: number
   /** Delay for the part that arms (or shorten-rearms) the shared timer. */
   windowFor?: (part: TPart) => number
@@ -69,9 +72,9 @@ export function createPartWriteBatcher<TPart extends { id: string }>(input: {
     return raw
   }
 
-  const writeOne = async (part: TPart) => {
+  const writeOne = async (part: TPart, options?: { silent?: boolean }) => {
     try {
-      await input.write(part)
+      await input.write(part, options)
     } catch (error) {
       input.onError?.(error, part.id)
       throw error
@@ -132,7 +135,7 @@ export function createPartWriteBatcher<TPart extends { id: string }>(input: {
         arm(delay)
       }
     },
-    async forceImmediate(part) {
+    async forceImmediate(part, options) {
       // Drop any coalesced snapshot for this id so a concurrent window flush
       // cannot rewrite an older mid-stream value after this transition.
       pending.delete(part.id)
@@ -145,7 +148,7 @@ export function createPartWriteBatcher<TPart extends { id: string }>(input: {
       // Enqueue onto the shared chain (same as flushPending) so concurrent
       // forceImmediate / flush calls never run writeOne in parallel and part
       // state transitions stay ordered for Session.updatePart.force.
-      const done = chain.catch(() => undefined).then(() => writeOne(part))
+      const done = chain.catch(() => undefined).then(() => writeOne(part, options))
       chain = done
       await done
     },

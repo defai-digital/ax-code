@@ -514,13 +514,23 @@ export namespace SessionProcessor {
     // programmatic consumers in chunks up to 2 s apart. The TUI uses the 16 ms
     // message.part.delta channel and is unaffected.
     const partWriteBatcher = createPartWriteBatcher<MessageV2.Part>({
-      write: (part) => Session.updatePart.force(part),
+      // A silent write only stores the part. A finished text or reasoning part
+      // is made durable ahead of its announcement (see `persistEarly`).
+      write: (part, options) =>
+        options?.silent ? Session.updatePartSync(part, { publish: false }) : Session.updatePart.force(part),
       onError: (error, partID) => log.warn("part write batch failed", { error, partID }),
       windowFor: (part) => {
         if (part.type === "text" || part.type === "reasoning") return Math.max(250, part.text.length / 1024)
         return 250
       },
     })
+    // A write queued now and drained later by `flush()`: observed now so a
+    // failure in between is not an unhandled rejection. It was already
+    // reported through the batcher's onError.
+    const observeWrite = (done: Promise<void>) => {
+      void done.catch(() => undefined)
+      return done
+    }
     const partBase = () => ({
       id: PartID.ascending(),
       messageID: input.assistantMessage.id,
@@ -671,6 +681,45 @@ export namespace SessionProcessor {
           // Tracks whether the stream loop errored (used by the final
           // transaction to decide whether to overwrite part end times).
           let streamErrored = false
+          // The stream channel whose repetition guard tripped; the catch reads
+          // it to truncate only the looped output.
+          let outputLoopChannel: "reasoning" | "text" | undefined
+          // Finalized parts the compaction exit already announced. They are
+          // final: the finalization below leaves them as announced.
+          const announcedFinalParts = new Set<PartID>()
+          // Makes a finalized part durable without announcing it. The write
+          // replaces the coalesced progress snapshot of that part, so the stale
+          // text is never written, and the value survives a crash during the
+          // awaits that follow. The announcement is separate: on the compaction
+          // exit it follows the delta flush (`announceFinal`), so it is the
+          // last event of the part; on the other exit the final transaction
+          // publishes it, as it did before this change set. Announcing from
+          // both places made `ax-code run` print the reply twice, and one
+          // published before the last delta let consumers that append deltas
+          // (the SDK projection) put trimmed whitespace back behind the final
+          // text. A failed write is reported through onError.
+          const persistEarly = (part: MessageV2.TextPart | MessageV2.ReasoningPart) => {
+            observeWrite(partWriteBatcher.forceImmediate(part, { silent: true }))
+          }
+          // Stores and announces a finalized part and records it as announced,
+          // so that nothing announces it a second time. The compaction exit
+          // calls it once every delta of the part has been delivered. That is
+          // where this event was published before this change set as well,
+          // ahead of the stream close and of the final transaction, so a close
+          // that stalls or fails and a transaction that fails cannot withhold
+          // the reply. A write that fails is logged and left to the final
+          // transaction.
+          const announceFinal = (part: MessageV2.TextPart | MessageV2.ReasoningPart) => {
+            try {
+              Session.updatePartSync(part)
+              announcedFinalParts.add(part.id)
+            } catch (error) {
+              log.warn("announcing a finalized part failed; the final transaction announces it", {
+                error,
+                partID: part.id,
+              })
+            }
+          }
           // Released in the `finally` below, on every exit from this
           // attempt (success, retry `continue`, or terminal `break`/give-up),
           // and earlier at catch entry once the request has failed — the
@@ -755,6 +804,7 @@ export namespace SessionProcessor {
                 count: detection.count,
                 unit: detection.unit,
               })
+              outputLoopChannel = channel
               throw new MessageV2.OutputLoopError({
                 message:
                   `Model output loop detected: the model repeated the same content ${detection.count} times ` +
@@ -1900,18 +1950,28 @@ export namespace SessionProcessor {
                   continue
               }
               if (needsCompaction) {
-                // Await delta flush so all detached events are delivered
-                // before compaction rewrites history (BUG-4).
-                await deltaBatcher.flush()
-                await partWriteBatcher.flush()
-                // Finalize in-flight parts before compaction rewrites context
+                // Make the in-flight parts durable before the first await: a
+                // slow delta subscriber can hold up the flush below for long.
+                // See `persistEarly` for why the writes are silent.
                 if (currentText) {
                   finalizeBufferedPart(currentText, { overwriteEndTime: false })
-                  await partWriteBatcher.forceImmediate(currentText)
+                  persistEarly(currentText)
                 }
                 for (const part of Object.values(reasoningMap)) {
                   finalizeBufferedPart(part, { overwriteEndTime: false })
-                  await partWriteBatcher.forceImmediate(part)
+                  persistEarly(part)
+                }
+                // Await delta flush so all detached events are delivered
+                // before compaction rewrites history (BUG-4).
+                await deltaBatcher.flush()
+                // The silent writes above are stored before compaction
+                // rewrites history. A failed one is already reported through
+                // onError, and the announcement below stores the part again.
+                await partWriteBatcher.flush().catch(() => undefined)
+                // Every delta of these parts has been delivered: announce them
+                // now (see `announceFinal`).
+                for (const part of [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)]) {
+                  announceFinal(part)
                 }
                 // Reset error pattern tracker on compaction — the context
                 // window is about to be rewritten, so stale pattern counts
@@ -2005,10 +2065,18 @@ export namespace SessionProcessor {
               // it: the full repetition would re-induce the same pattern when
               // the aborted message is fed back on the retry, and bloats the
               // session record (observed: a 100KB reasoning part of pure loop).
-              for (const part of Object.values(reasoningMap)) {
-                part.text = StreamRepetition.truncateLoopedText(part.text)
+              // Only the channel that tripped the guard is looped. Tagged
+              // thinking can open after visible text started
+              // (provider/think-tags.ts); text that was streaming normally is a
+              // valid answer and must be kept whole.
+              const looped = outputLoopChannel ?? (["reasoning", "text"] as const)
+              for (const [channel, parts] of [
+                ["reasoning", Object.values(reasoningMap)],
+                ["text", currentText ? [currentText] : []],
+              ] as const) {
+                if (!looped.includes(channel)) continue
+                for (const part of parts) part.text = StreamRepetition.truncateLoopedText(part.text)
               }
-              if (currentText) currentText.text = StreamRepetition.truncateLoopedText(currentText.text)
             }
             // Start-only attempts persist empty parts, but remain safe to replay.
             // Remove them before the next attempt drops their local references.
@@ -2195,6 +2263,22 @@ export namespace SessionProcessor {
           } finally {
             _providerSlot?.[Symbol.dispose]()
           }
+          // Finalize in-flight text/reasoning parts in memory before the
+          // transaction so all DB writes happen in a single batch (BUG-5). The
+          // parts the compaction exit already announced are final and stay as
+          // announced: they are neither finalized again nor written again.
+          const finalizeOverwrite = { overwriteEndTime: streamErrored }
+          const finalizedParts = [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)].filter(
+            (part) => !announcedFinalParts.has(part.id),
+          )
+          // Persist the finalized values before the first await, so the reply
+          // the user already watched is durable before the snapshot patch
+          // below can take long: a crash during that wait must not lose it.
+          // See `persistEarly` for why the writes are silent.
+          for (const part of finalizedParts) {
+            finalizeBufferedPart(part, finalizeOverwrite)
+            persistEarly(part)
+          }
           // Resolve async snapshot before batching final DB writes
           let finalPatch: { hash: string; files: string[] } | undefined
           if (snapshot) {
@@ -2209,19 +2293,15 @@ export namespace SessionProcessor {
             }
             snapshot = undefined
           }
-          // Finalize in-flight text/reasoning parts in memory before the
-          // transaction so all DB writes happen in a single batch (BUG-5).
-          const finalizeOverwrite = { overwriteEndTime: streamErrored }
-          if (currentText) {
-            finalizeBufferedPart(currentText, finalizeOverwrite)
-          }
-          for (const part of Object.values(reasoningMap)) {
-            finalizeBufferedPart(part, finalizeOverwrite)
-          }
-          const finalizedParts = [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)]
           // Drain coalesced mid-stream writes so finalization sees the latest
-          // progress and does not race a pending timer (PERF-05).
-          await partWriteBatcher.flush()
+          // progress and does not race a pending timer (PERF-05). A failure is
+          // already reported through onError and must not reject `process()`
+          // past the transaction, which rewrites those parts: otherwise the
+          // partial reply, the closed tool parts and the recorded error would
+          // all be lost.
+          await partWriteBatcher
+            .flush()
+            .catch((error) => log.warn("part flush before finalization failed; finalizing anyway", { error }))
           // Batch final cleanup writes in one transaction. See the sharding note
           // above the step-finish batch: this must run on the same store the
           // writes below resolve to, not unconditionally on the registry `Database`.

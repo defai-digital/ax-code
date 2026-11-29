@@ -502,27 +502,35 @@ function ReasoningPart(props: { last: boolean; part: ReasoningPart; message: Ass
   const { theme, subtleSyntax } = useTheme()
   const uiText = useLanguage().t
   const ctx = use()
+  // Throttle the raw text first: the store updates on every 16 ms delta batch,
+  // and cleaning the whole accumulated reasoning per update (replaceAll, the
+  // ANSI strip, the fence-row filter, trim) is O(length) per batch.
+  const paintedRaw = createStreamPaintThrottle({
+    text: () => props.part.text,
+    final: () => props.part.time.end !== undefined,
+  })
   const content = createMemo(() => {
+    // Hidden thinking does no cleaning at all. Solid memos recompute eagerly
+    // even without readers, so the check has to live here, before the painted
+    // text is read.
+    if (!ctx.showThinking()) return ""
+    // A finished part is final, so clean its own text. The throttled copy is
+    // only updated by the paint effect, which runs after this memo: reading it
+    // at the finalize swap saw the previous (possibly still empty) paint and
+    // dropped a just-finished block for a frame.
+    const text = props.part.time.end !== undefined ? props.part.text : paintedRaw()
     // Some providers send encrypted reasoning data that appears as [REDACTED].
     // Fence rows are dropped for the same reason as `TextPart`: the finished
     // `code` render below runs with conceal off and keeps every other
     // character, so the swap does not re-wrap.
-    return stripFenceLines(transcriptDisplayText(props.part.text.replaceAll("[REDACTED]", ""))).trim()
+    return stripFenceLines(transcriptDisplayText(text.replaceAll("[REDACTED]", ""))).trim()
   })
-  // Throttle the rendered copy while reasoning streams — the renderer
-  // re-processes the full document per paint.
-  const paintedContent = createStreamPaintThrottle({
-    text: content,
-    final: () => props.part.time.end !== undefined,
+  // Show while streaming even before first delta arrives (time.end undefined = still active).
+  const visible = createMemo(() => {
+    if (!ctx.showThinking()) return false
+    if (props.part.time.end === undefined) return true
+    return content().length > 0
   })
-  const display = createMemo(() =>
-    codeDisplayView({
-      filePath: "thinking.md",
-      content: paintedContent(),
-    }),
-  )
-  // Show while streaming even before first delta arrives (time.end undefined = still active)
-  const visible = createMemo(() => (content() || props.part.time.end === undefined) && ctx.showThinking())
   const streaming = createMemo(() => props.part.time.end === undefined)
   return (
     <Show when={visible()}>
@@ -542,15 +550,19 @@ function ReasoningPart(props: { last: boolean; part: ReasoningPart; message: Ass
         </text>
         <Switch>
           {/* Plain text while reasoning streams (same paint discipline as
-              TextPart); the styled renderer mounts once at finalize. */}
+              TextPart); the styled renderer mounts once at finalize, and its
+              display is built there only, not on every streaming paint. */}
           <Match when={streaming()}>
             <text wrapMode="word" fg={theme.textMuted}>
-              {paintedContent()}
+              {content()}
             </text>
           </Match>
           <Match when={true}>
             <SessionCodeRenderer
-              display={display()}
+              display={codeDisplayView({
+                filePath: "thinking.md",
+                content: content(),
+              })}
               streaming={false}
               syntaxStyle={subtleSyntax()}
               conceal={false}
@@ -615,6 +627,7 @@ function TextPart(props: { last: boolean; part: TextPart; message: AssistantMess
   const fold = createMemo(() =>
     transcriptFoldView({
       lines: lines(),
+      text: trimmed(),
       finalAtMount,
       userFold: userFold(),
       // Concealed fence rows are not painted, so they do not count toward the
@@ -654,6 +667,11 @@ function TextPart(props: { last: boolean; part: TextPart; message: AssistantMess
     animationsEnabled: () => kv.get("animations_enabled", true),
   })
   const autonomousBg = createMemo(() => {
+    // pulsePhase is one signal shared by every mounted text part, and Solid
+    // memos recompute eagerly even without readers: ungated, every historical
+    // part of the transcript blended a color at 10 Hz while any autonomous
+    // answer was live.
+    if (!isLiveAutonomous()) return undefined
     const alpha = pulseAlpha(pulsePhase(), AUTONOMOUS_SURFACE_PULSE_MIN_ALPHA, AUTONOMOUS_SURFACE_PULSE_MAX_ALPHA)
     return tint(theme.background, theme.warning, alpha)
   })

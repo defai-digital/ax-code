@@ -601,8 +601,14 @@ function appendPartTextDelta<
   const list = state.part[messageID] ?? []
   const result = binarySearch(list, partID, (entry) => entry.id)
   if (!result.found) return
-  const part = list[result.index] as TPart & { type?: string; text?: string }
+  const part = list[result.index] as TPart & { type?: string; text?: string; time?: { end?: unknown } }
   if (part.type !== "text" && part.type !== "reasoning") return
+  // A terminal snapshot carries the whole final text and is authoritative.
+  // The delta channel and the snapshot channel drain independently, so a
+  // batch can still be in delivery when the finished part arrives: applying
+  // it afterwards re-added trailing whitespace the processor trimmed, or
+  // streamed characters a completion hook had replaced.
+  if (typeof part.time?.end === "number") return
   const current = part.text ?? ""
   let next: string
   if (typeof offset === "number") {

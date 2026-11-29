@@ -191,10 +191,21 @@ export namespace Truncate {
     // in the budget below. In tail direction it displaces a real line from
     // the preview; in both directions it can mark single-line text as
     // needing truncation. Drop it — the full text is preserved on disk.
-    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop()
+    const droppedNewline = lines.length > 1 && lines[lines.length - 1] === ""
+    if (droppedNewline) lines.pop()
+    if (droppedNewline && text.endsWith("\r\n")) {
+      // The CR of a CRLF ending is part of the dropped line ending as well.
+      // Left on the last line it spent one byte of the preview budget there.
+      lines[lines.length - 1] = lines[lines.length - 1].slice(0, -1)
+    }
     const totalBytes = Buffer.byteLength(text, "utf-8")
 
-    if (lines.length <= maxLines && totalBytes <= maxBytes) {
+    // The budget is judged on what the lines hold. The dropped line ending is
+    // immaterial content: counting it reported an output of maxBytes + 1
+    // bytes as "...0 lines truncated..." and replaced it with a longer
+    // marker that pointed at a spill file holding the same text.
+    const linesBytes = droppedNewline ? totalBytes - (text.endsWith("\r\n") ? 2 : 1) : totalBytes
+    if (lines.length <= maxLines && linesBytes <= maxBytes) {
       return { content: text, truncated: false } as const
     }
 

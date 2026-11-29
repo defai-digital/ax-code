@@ -1,4 +1,4 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import type { ModelMessage } from "ai"
 import { projectToolEvidence } from "../../src/session/evidence-projection"
 
@@ -25,6 +25,27 @@ const globText = Array.from({ length: 20 }, (_, i) => `/workspace/src/module-${i
 const glob = (id: string, value = globText): ModelMessage => ({
   role: "tool",
   content: [{ type: "tool-result", toolCallId: id, toolName: "glob", output: { type: "text", value } }],
+})
+
+test("scans and hashes each unchanged tool result once across steps", () => {
+  const source = [result("first"), result("second"), result("third")]
+  // Sizing the result text only happens on the scan path.
+  const byteLength = vi.spyOn(Buffer, "byteLength")
+  try {
+    const measured = () =>
+      byteLength.mock.calls.filter(([value]) => typeof value === "string" && value.length > 1000).length
+    const first = projectToolEvidence(source)
+    const afterFirstStep = measured()
+    expect(first.duplicates).toBe(2)
+    expect(afterFirstStep).toBeGreaterThan(0)
+    // The per-message conversion cache hands over the same part objects on the
+    // next step; unchanged history must not be walked and hashed again.
+    const again = projectToolEvidence(source)
+    expect(measured()).toBe(afterFirstStep)
+    expect(JSON.stringify(again)).toBe(JSON.stringify(first))
+  } finally {
+    byteLength.mockRestore()
+  }
 })
 
 test("keeps first visible full read and every result id without mutating cached conversion", () => {

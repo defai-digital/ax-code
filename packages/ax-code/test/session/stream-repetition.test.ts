@@ -296,6 +296,124 @@ describe("stream-repetition", () => {
     expect(detection!.kind).toBe("segment")
   })
 
+  test("compacting the tail window for a character stream does not shift a large array per chunk", () => {
+    class Counting extends Array<string> {
+      shifts = 0
+      override shift(): string | undefined {
+        this.shifts++
+        return super.shift()
+      }
+    }
+    // A character stream keeps one chunk per unit: the lazy window holds two
+    // window sizes worth of chunks when it compacts. Evicting one chunk at a
+    // time moved the whole remainder on every step (~25 ms per compaction).
+    const total = StreamRepetition.TAIL_WINDOW_CHARS * 2 + 1
+    const chunks = new Counting()
+    for (let i = 0; i < total; i++) chunks.push("x")
+    const evicted = StreamRepetition.evictWindowPrefix(chunks, StreamRepetition.TAIL_WINDOW_CHARS + 1)
+    expect(chunks.shifts).toBe(0)
+    expect(chunks).toHaveLength(StreamRepetition.TAIL_WINDOW_CHARS)
+    expect(evicted).toEqual({ dropped: StreamRepetition.TAIL_WINDOW_CHARS + 1, clipped: 0 })
+
+    // A partially expired leading chunk is clipped by the remainder.
+    const mixed = new Counting("abcd", "efgh", "ijkl")
+    expect(StreamRepetition.evictWindowPrefix(mixed, 6)).toEqual({ dropped: 4, clipped: 2 })
+    expect([...mixed]).toEqual(["gh", "ijkl"])
+    expect(mixed.shifts).toBe(0)
+
+    // End to end: one unit per delta, far past several compactions, a varied
+    // stream is still not reported as a loop.
+    const guard = StreamRepetition.create()
+    const output = Array.from(
+      { length: 1300 },
+      (_, i) => `Unique line ${i} describing step ${i} of a long varied stream.\n`,
+    ).join("")
+    expect(output.length).toBeGreaterThan(StreamRepetition.TAIL_WINDOW_CHARS * 3)
+    let detection: StreamRepetition.Detection | undefined
+    for (const unit of output) detection = detection ?? guard.push(unit)
+    expect(detection).toBeUndefined()
+  })
+
+  test("does not report structural Markdown rows repeated across a long answer", () => {
+    const table = (i: number) =>
+      [
+        `| Name ${i} | Type | Default | Required | Description | Min | Max | Notes |`,
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        `| alpha_${i} | string | none | yes | First option of table ${i} | 0 | 1 | see docs |`,
+        "",
+      ].join("\n")
+    // Every table delimiter row and every section rule is the same text. They
+    // are structure, not content: an answer documenting settings tables was
+    // stopped as an output loop and truncated.
+    const tables = Array.from({ length: 24 }, (_, i) => table(i)).join("\n")
+    const rule = "-".repeat(40)
+    const sections = Array.from({ length: 24 }, (_, i) => `${table(i)}\n${rule}\n`).join("\n")
+    expect(tables.length).toBeGreaterThan(StreamRepetition.MIN_TOTAL_CHARS)
+    expect(StreamRepetition.create().push(tables)).toBeUndefined()
+    expect(StreamRepetition.create().push(sections)).toBeUndefined()
+    // CRLF line endings and blanks after the last cell are the same structure.
+    const delimiter = /\n\| :---[^\n]*/
+    const padded = Array.from({ length: 24 }, (_, i) =>
+      table(i).replace(delimiter, "\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |  "),
+    ).join("\n")
+    expect(padded).toContain("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |  \n")
+    expect(StreamRepetition.create().push(padded)).toBeUndefined()
+    expect(StreamRepetition.create().push(tables.replaceAll("\n", "\r\n"))).toBeUndefined()
+    // Each thematic break spelling is excluded on its own. A pure dash run
+    // also matches the table delimiter branch, so it cannot stand in for the
+    // asterisk and underscore branches.
+    for (const thematic of ["*".repeat(40), "_".repeat(40), "- ".repeat(21).trimEnd()]) {
+      for (const newline of ["\n", "\r\n"]) {
+        const ruled = Array.from({ length: 24 }, (_, i) => `${table(i)}\n${thematic}\n`)
+          .join("\n")
+          .replaceAll("\n", newline)
+        expect(
+          StreamRepetition.create().push(ruled),
+          `${JSON.stringify(thematic)} with ${JSON.stringify(newline)}`,
+        ).toBeUndefined()
+      }
+    }
+
+    // A repeated paragraph between those tables is still a loop.
+    const looped = Array.from({ length: 24 }, (_, i) => `${table(i)}\n${phrase}\n`).join("\n")
+    expect(StreamRepetition.create().push(looped)?.kind).toBe("segment")
+
+    // A thematic break uses one symbol throughout. A line that mixes them is
+    // content, and repeating it is still a loop.
+    const mixed = Array.from(
+      { length: 40 },
+      (_, i) => `Section ${i} covers a different part of the format and lists its own details.\n${"*-_".repeat(16)}\n`,
+    ).join("\n")
+    expect(mixed.length).toBeGreaterThan(StreamRepetition.MIN_TOTAL_CHARS)
+    expect(StreamRepetition.create().push(mixed)?.kind).toBe("segment")
+
+    // A block quote is layout, not content: the same rows inside one, at any
+    // nesting level, are the same structure.
+    for (const marker of ["> ", ">> ", "> > "]) {
+      const quoted = Array.from({ length: 24 }, (_, i) =>
+        [...table(i).split("\n"), rule, ""].map((line) => (line ? `${marker}${line}` : "")).join("\n"),
+      ).join("\n")
+      expect(quoted.length).toBeGreaterThan(StreamRepetition.MIN_TOTAL_CHARS)
+      expect(StreamRepetition.create().push(quoted), JSON.stringify(marker)).toBeUndefined()
+    }
+    // What is content outside a quote is content inside one: a line that mixes
+    // the symbols still counts when repeated. An indented code row is left out
+    // inside a quote as well, the way it is outside one.
+    const quotedMixed = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `> Section ${i} covers a different part of the format and lists its own details.\n> ${"*-_".repeat(16)}\n`,
+    ).join("\n")
+    const quotedCode = Array.from(
+      { length: 40 },
+      (_, i) => `> Section ${i} covers a different part of the format and lists its own details.\n>     ${rule}\n`,
+    ).join("\n")
+    expect(quotedMixed.length).toBeGreaterThan(StreamRepetition.MIN_TOTAL_CHARS)
+    expect(quotedCode.length).toBeGreaterThan(StreamRepetition.MIN_TOTAL_CHARS)
+    expect(StreamRepetition.create().push(quotedMixed)?.kind).toBe("segment")
+    expect(StreamRepetition.create().push(quotedCode)).toBeUndefined()
+  })
+
   test("reset clears accumulated state", () => {
     const guard = StreamRepetition.create(fast)
     guard.push(`${phrase}\n`.repeat(10))

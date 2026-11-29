@@ -51,12 +51,52 @@ export namespace StreamRepetition {
   const MAX_ANCHOR_OCCURRENCES = 64
   /** Cap unique paragraph keys counted per window (cost bound). */
   const MAX_SEGMENT_KEYS = 256
+  /**
+   * A structural Markdown row: a thematic break (three or more of one symbol,
+   * `-`, `_` or `*`, with optional spaces between them) or a GFM table
+   * delimiter row (cells of dashes and colons between optional pipes). Each
+   * alternative has a single way to consume a run, so a long non-matching line
+   * cannot backtrack. A line that mixes the symbols is content, not a break.
+   */
+  const STRUCTURAL_ROW =
+    /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,}|\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)$/
+  /**
+   * Block-quote markers are layout, not content: `> ---` is the same
+   * structural row as `---`. One marker per nesting level, each followed by
+   * at most one blank. What follows keeps its own indentation, so the
+   * indented-code rule applies inside a quote as well.
+   */
+  const BLOCK_QUOTE_PREFIX = /^(?: {0,3}>[ \t]?)+/
 
   export type Detection = {
     kind: "segment" | "tail"
     /** The repeated unit, truncated for display. */
     unit: string
     count: number
+  }
+
+  /**
+   * Evict the expired prefix of the lazily compacted tail window: whole
+   * chunks that fit in `excess` are dropped and the next chunk is clipped by
+   * what remains. The expired chunks leave with a single `splice`: evicting
+   * one chunk at a time with `shift()` moved every remaining chunk on each
+   * step, and a character stream keeps one chunk per unit, so each
+   * compaction did about 12,000 shifts over a 24,000-element array (a
+   * ~25 ms stall on the event loop). Exported so a test can pin that.
+   */
+  export function evictWindowPrefix(chunks: string[], excess: number): { dropped: number; clipped: number } {
+    let count = 0
+    while (count < chunks.length && chunks[count]!.length <= excess) {
+      excess -= chunks[count]!.length
+      count++
+    }
+    const dropped = count > 0 ? chunks.splice(0, count).reduce((sum, chunk) => sum + chunk.length, 0) : 0
+    let clipped = 0
+    if (chunks.length > 0 && excess > 0) {
+      chunks[0] = chunks[0]!.slice(excess)
+      clipped = excess
+    }
+    return { dropped, clipped }
   }
 
   export type Options = {
@@ -165,16 +205,8 @@ export namespace StreamRepetition {
       windowChunks.push(chunk)
       windowLength += chunk.length
       if (windowLength <= tailWindowChars * 2) return
-      let excess = windowLength - tailWindowChars
-      while (windowChunks.length > 0 && windowChunks[0].length <= excess) {
-        excess -= windowChunks[0].length
-        windowLength -= windowChunks[0].length
-        windowChunks.shift()
-      }
-      if (windowChunks.length > 0 && excess > 0) {
-        windowChunks[0] = windowChunks[0].slice(excess)
-        windowLength -= excess
-      }
+      const evicted = evictWindowPrefix(windowChunks, windowLength - tailWindowChars)
+      windowLength -= evicted.dropped + evicted.clipped
     }
     // The last min(total, tailWindowChars) characters of everything appended.
     const materializeWindow = (): string => {
@@ -198,9 +230,18 @@ export namespace StreamRepetition {
       while (segments.length && segments[0].start < end - windowChars) segments.shift()
     }
     const recordSegment = (raw: string, start: number, kind: Segment["kind"]) => {
-      // CommonMark indented code is not prose. Generated examples often share
-      // an identical setup line, which must not count toward prose repetition.
-      if (kind === "prose" && /^(?: {4}|\t)/.test(raw)) return
+      // Block-quote markers are layout, not content: `> ---` is the same
+      // structural row as `---`.
+      const content = raw.replace(BLOCK_QUOTE_PREFIX, "")
+      // CommonMark indented code is not prose, inside a quote or not.
+      // Generated examples often share an identical setup line, which must not
+      // count toward prose repetition.
+      if (kind === "prose" && /^(?: {4}|\t)/.test(content)) return
+      // Structural rows are the same text in every table and section of a long
+      // answer. Counted as a repeated paragraph, they stopped answers that
+      // merely document many tables. Trailing blanks are dropped first: lines
+      // are split on LF, so a CRLF row still ends with CR.
+      if (kind === "prose" && STRUCTURAL_ROW.test(content.trimEnd())) return
       // Whitespace inside code can be data (for example a string literal).
       const text = kind === "code" ? raw.trim() : normalizeSegment(raw)
       if (text.length >= minSegmentChars) segments.push({ start, text, kind })
