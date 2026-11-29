@@ -18,7 +18,6 @@ import {
 import {
   SCENE_FRAME_BUDGET_MS,
   SCENE_MIN_QUALITY,
-  SCENE_PIXEL_BUDGET,
   digitalCodePixelPlayer,
   finishScenePixels,
   nextSceneQuality,
@@ -295,20 +294,15 @@ describe("cinema finishing pass", () => {
 })
 
 describe("scene raster budget", () => {
-  test("caps the starting raster at the pixel budget", () => {
+  test("starts at the frame size up to the 1920x1080 transport", () => {
     expect(sceneQualityCeiling(640, 360)).toBe(1)
-    const ceiling = sceneQualityCeiling(1920, 1080)
-    const size = sceneRasterSize(1920, 1080, ceiling)
-    expect(size.width * size.height).toBeLessThanOrEqual(SCENE_PIXEL_BUDGET)
-    expect(size.width % 2).toBe(0)
-    expect(size.height % 2).toBe(0)
-  })
-
-  test("starts a 1920x1080 window at a bounded 720p raster", () => {
-    expect(SCENE_PIXEL_BUDGET).toBe(1280 * 720)
-    expect(sceneRasterSize(1920, 1080, sceneQualityCeiling(1920, 1080))).toEqual({ width: 1280, height: 720 })
-    // Smaller windows keep their native size; the budget never upscales.
+    expect(sceneQualityCeiling(1920, 1080)).toBe(1)
+    expect(sceneRasterSize(1920, 1080, sceneQualityCeiling(1920, 1080))).toEqual({ width: 1920, height: 1080 })
     expect(sceneRasterSize(1280, 720, sceneQualityCeiling(1280, 720))).toEqual({ width: 1280, height: 720 })
+    const oversized = sceneRasterSize(3840, 2160, sceneQualityCeiling(3840, 2160))
+    expect(oversized.width * oversized.height).toBeLessThanOrEqual(1920 * 1080)
+    expect(oversized.width % 2).toBe(0)
+    expect(oversized.height % 2).toBe(0)
   })
 
   test("shrinks slow frames, grows fast ones, and stays inside its limits", () => {

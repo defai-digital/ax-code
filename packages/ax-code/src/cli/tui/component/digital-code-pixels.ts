@@ -368,19 +368,20 @@ export function kittyDigitalCodeFrame(
 }
 
 /**
- * Scenes paint on the event loop every tick, so their raster adapts to a time
- * budget instead of always matching the window. The terminal stretches the
- * image over the same cells either way; a smaller raster only looks softer.
- * The pixel budget is the starting ceiling, the frame budget steers below it.
+ * Scenes paint on the event loop every tick. They start at the frame size.
+ * Frames are already bounded to 1920x1080; this ceiling only repeats that
+ * transport limit. The frame-time budget may lower the raster when painting
+ * runs slow. The terminal stretches a smaller raster over the same cells, so
+ * it only looks softer.
  */
-export const SCENE_PIXEL_BUDGET = 1280 * 720
 // Leave headroom inside the 50ms tick for terminal output and input handling.
 export const SCENE_FRAME_BUDGET_MS = 36
 export const SCENE_MIN_QUALITY = 0.4
 
 export function sceneQualityCeiling(width: number, height: number): number {
   const area = Math.max(1, width * height)
-  return Math.min(1, Math.sqrt(SCENE_PIXEL_BUDGET / area))
+  const transport = DIGITAL_CODE_PIXEL_MAX_WIDTH * DIGITAL_CODE_PIXEL_MAX_HEIGHT
+  return Math.min(1, Math.sqrt(transport / area))
 }
 
 /** Next raster scale from the smoothed cost of recent frames. */
