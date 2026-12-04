@@ -2567,13 +2567,19 @@ describe("session.processor", () => {
     })
   })
 
-  test("a reasoning loop preserves the other open parts", async () => {
+  test.each([false, true])("a reasoning loop preserves other open parts (unclosed fence: %s)", async (fenced) => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
       directory: tmp.path,
       fn: async () => {
         const visible = Array.from({ length: 300 }, (_, i) => `Visible answer line ${i} with real content.`).join("\n")
-        const validReasoning = Array.from({ length: 100 }, (_, i) => `Reasoning about distinct case ${i}.`).join("\n")
+        const validReasoning =
+          (fenced ? "```ts\n" : "") +
+          Array.from({ length: 100 }, (_, i) => `Reasoning about distinct case ${i}.\n`).join("")
+        const repeatedReasoning = Array.from(
+          { length: 100 },
+          (_, i) => `I need to recheck the same source again before I can proceed with the change.\nAttempt ${i}.\n`,
+        ).join("")
         expect(visible.length).toBeGreaterThan(StreamRepetition.TRUNCATED_LOOP_HEAD_CHARS)
         expect(validReasoning.length).toBeGreaterThan(StreamRepetition.TRUNCATED_LOOP_HEAD_CHARS)
         const { processor, streamInput } = await createProcessorFixture(
@@ -2594,7 +2600,7 @@ describe("session.processor", () => {
                   yield {
                     type: "reasoning-delta",
                     id: "reasoning_2",
-                    text: "I need to recheck the same source again before I can proceed with the change.\n".repeat(100),
+                    text: repeatedReasoning,
                   }
                 })(),
               }) as any,
@@ -2606,7 +2612,7 @@ describe("session.processor", () => {
         // The loop was in reasoning: the valid visible answer is kept whole.
         expect(persisted.parts.find((part) => part.type === "text")).toMatchObject({ text: visible })
         expect(persisted.parts.filter((part) => part.type === "reasoning")).toEqual([
-          expect.objectContaining({ text: validReasoning }),
+          expect.objectContaining({ text: validReasoning.trimEnd() }),
           expect.objectContaining({
             text: expect.stringContaining("repetitive output removed by the output-loop guard"),
           }),
@@ -3203,7 +3209,7 @@ describe("session.processor", () => {
     })
   })
 
-  test("the compaction exit announces a finished part only after its last delta", async () => {
+  test.each([false, true])("compaction waits for the last delta (failure: %s)", async (failDelta) => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
       directory: tmp.path,
@@ -3264,6 +3270,21 @@ describe("session.processor", () => {
           const part = event.properties.part
           if (part.type === "text" && part.time?.end !== undefined) events.push("finished")
         })
+        const publish = Bus.publish
+        const delivery = vi.spyOn(Bus, "publish").mockImplementation(async (def, properties) => {
+          const result = await publish(def, properties)
+          if (
+            failDelta &&
+            def === MessageV2.Event.PartDelta &&
+            typeof properties === "object" &&
+            properties !== null &&
+            "delta" in properties &&
+            properties.delta === "def   "
+          ) {
+            throw new Error("delta delivery failed")
+          }
+          return result
+        })
         const pending = processor.process(streamInput)
         // Observed from the start, so a rejection before the gate is reached
         // never surfaces as an unhandled rejection while the test waits.
@@ -3279,6 +3300,7 @@ describe("session.processor", () => {
           expect(events).toEqual(["delta:abc"])
           release()
           expect(await pending).toBe("compact")
+          expect(processor.message.error).toBeUndefined()
         } finally {
           // Open both gates, so process() can finish even after a failed assertion.
           firstBatchHeld()
@@ -3286,6 +3308,7 @@ describe("session.processor", () => {
           await pending.catch(() => undefined)
           unsubscribeDelta()
           unsubscribeUpdated()
+          delivery.mockRestore()
           patch.mockRestore()
           overflow.mockRestore()
         }

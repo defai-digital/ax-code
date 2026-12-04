@@ -784,14 +784,19 @@ export namespace SessionProcessor {
             // models) would otherwise generate forever with a fresh heartbeat
             // and no error. Fed with text/reasoning deltas below; a detection
             // aborts the turn with a typed, non-retryable error.
-            // Reasoning and visible text have independent Markdown state: an
-            // unfinished code fence in reasoning must not mask a text loop.
-            const repetitionGuards = {
-              reasoning: StreamRepetition.create(),
-              text: StreamRepetition.create(),
-            }
+            // Parts can be interleaved. Each part has its own Markdown state
+            // so a fence in one block cannot hide repeated prose in another.
+            let repetitionGuards = new WeakMap<
+              MessageV2.TextPart | MessageV2.ReasoningPart,
+              ReturnType<typeof StreamRepetition.create>
+            >()
             const guardStreamOutput = (part: MessageV2.TextPart | MessageV2.ReasoningPart, delta: string) => {
-              const detection = repetitionGuards[part.type].push(delta)
+              let guard = repetitionGuards.get(part)
+              if (!guard) {
+                guard = StreamRepetition.create()
+                repetitionGuards.set(part, guard)
+              }
+              const detection = guard.push(delta)
               if (!detection) return
               log.warn("model output repetition detected, aborting stream", {
                 sessionId: input.sessionID,
@@ -1468,8 +1473,7 @@ export namespace SessionProcessor {
                   // Judge repetition per model step: identical phrasing across
                   // separate steps is normal (e.g. recapping a plan), identical
                   // phrasing many times within one step is a generation loop.
-                  repetitionGuards.reasoning.reset()
-                  repetitionGuards.text.reset()
+                  repetitionGuards = new WeakMap()
                   stepToolCallCount = 0
                   stepErrorSurfaces = []
                   stepTouchedFiles = []
@@ -1959,15 +1963,16 @@ export namespace SessionProcessor {
                   finalizeBufferedPart(part, { overwriteEndTime: false })
                   persistEarly(part)
                 }
-                // Await delta flush so all detached events are delivered
-                // before compaction rewrites history (BUG-4).
-                await deltaBatcher.flush()
+                // Let detached delta deliveries settle before compaction
+                // rewrites history (BUG-4). The final snapshot carries
+                // the full text if a delta publication failed.
+                await deltaBatcher.flush()?.catch((error) => log.warn("delta flush failed", { error }))
                 // The silent writes above are stored before compaction
                 // rewrites history. A failed one is already reported through
                 // onError, and the announcement below stores the part again.
                 await partWriteBatcher.flush().catch(() => undefined)
-                // Every delta of these parts has been delivered: announce them
-                // now (see `announceFinal`).
+                // The delta batch has settled. Publish the authoritative
+                // snapshots (see `announceFinal`).
                 for (const part of [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)]) {
                   announceFinal(part)
                 }
@@ -2329,7 +2334,7 @@ export namespace SessionProcessor {
           })
           // Compaction can rewrite this message immediately after return, so
           // all detached deltas must be delivered first.
-          await deltaBatcher.flush()
+          await deltaBatcher.flush()?.catch((error) => log.warn("delta flush failed", { error }))
           if (needsCompaction) return requestTooLargeCompaction ? "compact_request_too_large" : "compact"
           if (blocked) return "stop"
           if (input.assistantMessage.error) return "stop"
