@@ -192,7 +192,9 @@ export namespace StreamRepetition {
     let pendingLine = ""
     let lineLength = 0
     let lineStart = 0
-    let fence: { marker: string; length: number; start: number; body: string; overflow: boolean } | undefined
+    let fence:
+      | { marker: string; length: number; start: number; body: string; overflow: boolean; quoteDepth: number }
+      | undefined
 
     // The raw tail window is accumulated lazily: appending chunk strings to a
     // list and compacting it only past twice the window size avoids copying
@@ -263,7 +265,19 @@ export namespace StreamRepetition {
 
         const lineEnd = lineStart + lineLength + 1
         pruneSegments(lineEnd)
-        const delimiter = lineLength <= windowChars ? /^ {0,3}(`{3,}|~{3,})(.*)\r?$/.exec(pendingLine) : null
+        const quotePrefix = BLOCK_QUOTE_PREFIX.exec(pendingLine)?.[0] ?? ""
+        const quoteDepth = quotePrefix ? quotePrefix.split(">").length - 1 : 0
+        // Fenced code cannot continue lazily outside its block quote.
+        if (fence && quoteDepth < fence.quoteDepth) {
+          if (!fence.overflow && lineStart - fence.start <= windowChars) {
+            recordSegment(fence.body, fence.start, "code")
+          }
+          fence = undefined
+        }
+        const delimiter =
+          lineLength <= windowChars && (!fence || quoteDepth === fence.quoteDepth)
+            ? /^ {0,3}(`{3,}|~{3,})(.*)\r?$/.exec(pendingLine.slice(quotePrefix.length))
+            : null
         if (fence) {
           if (lineEnd - fence.start > windowChars) {
             fence.body = ""
@@ -281,7 +295,14 @@ export namespace StreamRepetition {
             fence.body += pendingLine + "\n"
           }
         } else if (delimiter && (delimiter[1][0] !== "`" || !delimiter[2].includes("`"))) {
-          fence = { marker: delimiter[1][0], length: delimiter[1].length, start: lineStart, body: "", overflow: false }
+          fence = {
+            marker: delimiter[1][0],
+            length: delimiter[1].length,
+            start: lineStart,
+            body: "",
+            overflow: false,
+            quoteDepth,
+          }
         } else if (lineLength <= windowChars) {
           recordSegment(pendingLine, lineStart, "prose")
         }

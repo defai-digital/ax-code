@@ -2567,13 +2567,15 @@ describe("session.processor", () => {
     })
   })
 
-  test("an output loop in reasoning does not truncate the open visible text", async () => {
+  test("a reasoning loop preserves the other open parts", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
       directory: tmp.path,
       fn: async () => {
         const visible = Array.from({ length: 300 }, (_, i) => `Visible answer line ${i} with real content.`).join("\n")
+        const validReasoning = Array.from({ length: 100 }, (_, i) => `Reasoning about distinct case ${i}.`).join("\n")
         expect(visible.length).toBeGreaterThan(StreamRepetition.TRUNCATED_LOOP_HEAD_CHARS)
+        expect(validReasoning.length).toBeGreaterThan(StreamRepetition.TRUNCATED_LOOP_HEAD_CHARS)
         const { processor, streamInput } = await createProcessorFixture(
           tmp.path,
           processorDependencies({
@@ -2587,9 +2589,11 @@ describe("session.processor", () => {
                   // A tagged thinking block can open after visible text started
                   // (provider/think-tags.ts); only the reasoning repeats.
                   yield { type: "reasoning-start", id: "reasoning_1" }
+                  yield { type: "reasoning-delta", id: "reasoning_1", text: validReasoning }
+                  yield { type: "reasoning-start", id: "reasoning_2" }
                   yield {
                     type: "reasoning-delta",
-                    id: "reasoning_1",
+                    id: "reasoning_2",
                     text: "I need to recheck the same source again before I can proceed with the change.\n".repeat(100),
                   }
                 })(),
@@ -2601,11 +2605,12 @@ describe("session.processor", () => {
         const persisted = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
         // The loop was in reasoning: the valid visible answer is kept whole.
         expect(persisted.parts.find((part) => part.type === "text")).toMatchObject({ text: visible })
-        const reasoning = persisted.parts.find((part) => part.type === "reasoning")
-        expect(reasoning?.type).toBe("reasoning")
-        if (reasoning?.type === "reasoning") {
-          expect(reasoning.text).toContain("repetitive output removed by the output-loop guard")
-        }
+        expect(persisted.parts.filter((part) => part.type === "reasoning")).toEqual([
+          expect.objectContaining({ text: validReasoning }),
+          expect.objectContaining({
+            text: expect.stringContaining("repetitive output removed by the output-loop guard"),
+          }),
+        ])
       },
     })
   })

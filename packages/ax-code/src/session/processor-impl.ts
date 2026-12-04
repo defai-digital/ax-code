@@ -681,9 +681,7 @@ export namespace SessionProcessor {
           // Tracks whether the stream loop errored (used by the final
           // transaction to decide whether to overwrite part end times).
           let streamErrored = false
-          // The stream channel whose repetition guard tripped; the catch reads
-          // it to truncate only the looped output.
-          let outputLoopChannel: "reasoning" | "text" | undefined
+          let loopedPart: MessageV2.TextPart | MessageV2.ReasoningPart | undefined
           // Finalized parts the compaction exit already announced. They are
           // final: the finalization below leaves them as announced.
           const announcedFinalParts = new Set<PartID>()
@@ -792,19 +790,19 @@ export namespace SessionProcessor {
               reasoning: StreamRepetition.create(),
               text: StreamRepetition.create(),
             }
-            const guardStreamOutput = (channel: keyof typeof repetitionGuards, delta: string) => {
-              const detection = repetitionGuards[channel].push(delta)
+            const guardStreamOutput = (part: MessageV2.TextPart | MessageV2.ReasoningPart, delta: string) => {
+              const detection = repetitionGuards[part.type].push(delta)
               if (!detection) return
               log.warn("model output repetition detected, aborting stream", {
                 sessionId: input.sessionID,
                 command: "session.process",
                 status: "output_loop",
-                channel,
+                channel: part.type,
                 kind: detection.kind,
                 count: detection.count,
                 unit: detection.unit,
               })
-              outputLoopChannel = channel
+              loopedPart = part
               throw new MessageV2.OutputLoopError({
                 message:
                   `Model output loop detected: the model repeated the same content ${detection.count} times ` +
@@ -860,7 +858,7 @@ export namespace SessionProcessor {
                     const offset = part.text.length
                     part.text += value.text
                     if (reasoningNonBlank) emptyAttemptParts.delete(part.id)
-                    guardStreamOutput("reasoning", value.text)
+                    guardStreamOutput(part, value.text)
                     if (value.providerMetadata) part.metadata = value.providerMetadata
                     deltaBatcher.push(part.id, value.text, offset)
                     // Coalesce SQLite progress snapshots for long reasoning.
@@ -1883,7 +1881,7 @@ export namespace SessionProcessor {
                     const offset = currentText.text.length
                     currentText.text += value.text
                     if (textNonBlank) emptyAttemptParts.delete(currentText.id)
-                    guardStreamOutput("text", value.text)
+                    guardStreamOutput(currentText, value.text)
                     if (value.providerMetadata) currentText.metadata = value.providerMetadata
                     deltaBatcher.push(currentText.id, value.text, offset)
                     // Coalesce progress snapshots so multi-KB streams do not
@@ -2060,23 +2058,12 @@ export namespace SessionProcessor {
               sessionID: input.sessionID,
               catalogLimit: input.model.limit.context,
             })
-            if (MessageV2.OutputLoopError.isInstance(error)) {
+            if (loopedPart && MessageV2.OutputLoopError.isInstance(error)) {
               // Truncate the looped text before the finalization below persists
               // it: the full repetition would re-induce the same pattern when
               // the aborted message is fed back on the retry, and bloats the
               // session record (observed: a 100KB reasoning part of pure loop).
-              // Only the channel that tripped the guard is looped. Tagged
-              // thinking can open after visible text started
-              // (provider/think-tags.ts); text that was streaming normally is a
-              // valid answer and must be kept whole.
-              const looped = outputLoopChannel ?? (["reasoning", "text"] as const)
-              for (const [channel, parts] of [
-                ["reasoning", Object.values(reasoningMap)],
-                ["text", currentText ? [currentText] : []],
-              ] as const) {
-                if (!looped.includes(channel)) continue
-                for (const part of parts) part.text = StreamRepetition.truncateLoopedText(part.text)
-              }
+              loopedPart.text = StreamRepetition.truncateLoopedText(loopedPart.text)
             }
             // Start-only attempts persist empty parts, but remain safe to replay.
             // Remove them before the next attempt drops their local references.

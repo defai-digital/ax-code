@@ -79,6 +79,19 @@ describe("stream-repetition", () => {
     }
   })
 
+  test.each(["> ", "> > "])("allows shared setup in distinct fenced examples quoted with %s", (quote) => {
+    const guard = StreamRepetition.create(fast)
+    for (let i = 0; i < 8; i++) {
+      expect(guard.push(`${quote}\`\`\`ts\n${quote}${phrase}\n${quote}case${i}()\n${quote}\`\`\`\n\n`)).toBeUndefined()
+    }
+  })
+
+  test("ends an unclosed quoted fence when its block quote ends", () => {
+    const guard = StreamRepetition.create(fast)
+    const prose = Array.from({ length: 5 }, (_, i) => `${phrase}\nUnique line ${i}\n`).join("")
+    expect(guard.push(`> \`\`\`ts\n> const value = 42\n\n${prose}`)?.kind).toBe("segment")
+  })
+
   test("still detects back-to-back repetition in indented code as a tail loop", () => {
     const guard = StreamRepetition.create(fast)
     const unit = '    const value = await loadSomething("source.ts")\n'
