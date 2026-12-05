@@ -38,6 +38,11 @@ const VALIDATED_DEPRECATED_MODEL_KEYS = new Set<string>([
   "minimax-coding-plan/MiniMax-M3",
   "minimax-cn-coding-plan/MiniMax-M3",
   "kimi-cloud-plan/kimi-k2.7-code",
+  // models.dev flags glm-5 deprecated as a PAYG SKU, but Alibaba's Coding Plan
+  // still lists it as a featured plan model (the plan's only GLM SKU):
+  // https://www.alibabacloud.com/help/en/model-studio/coding-plan
+  "alibaba-coding-plan/glm-5",
+  "alibaba-coding-plan-cn/glm-5",
 ])
 
 export function keepsDeprecatedModelVisible(providerID: string, modelID: string) {

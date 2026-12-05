@@ -6,6 +6,15 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+### Added
+
+- Add MiniMax-M4 reasoning effort levels (low, medium, high, max; deep aliases max) on MiniMax's Anthropic-compatible route. Thinking stays always-on as the API requires: disabled-thinking and `effort: none` options are stripped instead of sending a rejected request, and auxiliary requests use low effort.
+
+### Changed
+
+- Refresh the bundled model catalog from the upstream snapshot, adding MiniMax-M4 on the first-party MiniMax providers and token plans, and GLM-5.4 on the Z.AI / Zhipu providers and coding plans (including the `glm-5.4[1m]` long-context variant).
+- Keep `glm-5` visible on the Alibaba coding plans after its upstream deprecation flag; Alibaba still lists it as a featured plan model.
+
 ## [7.31.10] - 2026-11-28
 
 ### Fixed

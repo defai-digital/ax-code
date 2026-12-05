@@ -123,7 +123,16 @@ describe("isModelSupportedForProvider", () => {
 
   test("GLM real-catalog text SKUs are offered", () => {
     // Every GLM SKU currently in models-snapshot.json that should reach the picker.
-    for (const id of ["glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm5.3", "glm-5.3-fast", "glm-5.10"]) {
+    for (const id of [
+      "glm-5.4",
+      "glm-5.4[1m]",
+      "glm-5.3",
+      "glm-5.3[1m]",
+      "glm-5.3-flash",
+      "glm5.3",
+      "glm-5.3-fast",
+      "glm-5.10",
+    ]) {
       expect(isModelSupportedForProvider("zai", id)).toBe(true)
     }
     for (const id of ["glm-5", "glm-5.2", "glm-5.2[1m]", "glm-5.3-highspeed", "glm-4.7", "glm-4.7-flash"]) {

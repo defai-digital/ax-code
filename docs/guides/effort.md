@@ -47,7 +47,7 @@ Effort levels are generated automatically for supported models on these provider
 | Codex CLI                   | `model_reasoning_effort` config override                      | Minimal, Fast, Balanced, Deep, Max          |
 | Grok Build CLI              | `--reasoning-effort`                                          | Fast, Balanced, Deep                        |
 
-Current OpenAI-compatible profiles for Qwen 3.8 / Qwen 4 Max Preview, GLM 5.3+, DeepSeek V4, and MiniMax M3 (plus OpenRouter GLM 5.x, Kimi-on-Anthropic, and Meta Muse Spark) also expose built-in effort levels; see [Current model reasoning controls](current-model-reasoning.md).
+Current OpenAI-compatible profiles for Qwen 3.8 / Qwen 4 Max Preview, GLM 5.3+, DeepSeek V4, and MiniMax M3 (plus MiniMax M4 on its Anthropic-compatible route, OpenRouter GLM 5.x, Kimi-on-Anthropic, and Meta Muse Spark) also expose built-in effort levels; see [Current model reasoning controls](current-model-reasoning.md).
 
 Providers or models whose effort API is unverified or incompatible (Groq's hosted API and `gpt-oss`, most OpenRouter models, older DeepSeek/Alibaba/MiniMax/GLM/Mistral models without a current profile, Ornith, unsupported CLI providers, and third-party gateways) expose **no** built-in levels; `/effort` explains this instead of failing silently. Define custom levels under `provider.<id>.models.<model>.variants` in `ax-code.json` when a provider documents a supported option shape.
 

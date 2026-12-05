@@ -45,6 +45,10 @@ export function isGlm5ModelSegment(segment: string): boolean {
 // rejects `thinking: { type: "disabled" }` (verified on M3.1-Flash).
 // Gateways also spell the minor `m3-1` / `m3p1`, and MiniMax's coding plan
 // lists a `-Preview` SKU; quantized deployment suffixes (`-FP8`) stay out.
+// MiniMax-M4 is deliberately not a chat family: its first-party route is the
+// Anthropic-compatible endpoint (always-on thinking, output_config.effort),
+// handled by isMinimaxM4 in transform.ts; gateway Chat deployments are
+// unverified.
 const MINIMAX_M3_SEGMENT = /^minimax-m3(?:(?:[.-]|p)\d{1,2}(?!\d))?(?:-flash)?(?:-preview)?$/
 
 /** Final model-id segment names a MiniMax M3-family SKU. */

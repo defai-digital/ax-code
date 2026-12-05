@@ -1122,14 +1122,14 @@ if (Object.keys(kimiCloudPlanKept).length > 0) {
 
 // GLM flagship + 1M-context variants on the Z.AI coding-plan endpoints.
 // Z.AI exposes a 1M-token window by appending a "[1m]" suffix to the model
-// name (e.g. "glm-5.2[1m]"); the suffix is forwarded verbatim as the
+// name (e.g. "glm-5.4[1m]"); the suffix is forwarded verbatim as the
 // OpenAI-compatible `model` field, so it is just another model id to ax-code.
-// models.dev publishes only the 200K base ids and GLM-5.2 is coding-plan-only
-// at launch (general API / open weights ship later), so re-inject the GLM-5.2
-// flagship plus the glm-5.2[1m] long-context variant on every regeneration.
-// Prefer the upstream entry when models.dev catches up; fall back
-// to the template otherwise. Scoped to the coding providers where the [1m]
-// suffix is documented (https://docs.z.ai/devpack/latest-model).
+// models.dev publishes the base ids but not the [1m] variants, so re-inject
+// the current flagship plus its long-context variant on every regeneration
+// and keep them leading the picker. Prefer the upstream entry when models.dev
+// carries the id; fall back to the template otherwise. Scoped to the coding
+// providers where the [1m] suffix is documented
+// (https://docs.z.ai/devpack/latest-model).
 const GLM_CODING_PROVIDER_IDS = ["zai-coding-plan", "zhipuai-coding-plan"]
 function glmCodingModel(id: string, name: string, context: number, releaseDate: string): RawModel {
   return {
@@ -1151,9 +1151,12 @@ function glmCodingModel(id: string, name: string, context: number, releaseDate: 
   } as RawModel
 }
 const glmInjectedModels: Array<{ id: string; name: string; context: number; release: string }> = [
-  // GLM-5.3 is the current coding-plan flagship (live for Max/Pro/Lite tiers
-  // per https://docs.z.ai/devpack/latest-model); the [1m] suffix unlocks the
-  // documented 1M-token window. Older GLM SKUs are stripped below.
+  // GLM-5.4 is the current coding-plan flagship (live for all Coding Plan
+  // tiers since 2026-11-23 per https://docs.z.ai/devpack/latest-model); the
+  // [1m] suffix unlocks the documented 1M-token window. GLM-5.3 stays listed
+  // behind it. Older GLM SKUs are stripped below.
+  { id: "glm-5.4", name: "GLM-5.4", context: 1000000, release: "2026-11-23" },
+  { id: "glm-5.4[1m]", name: "GLM-5.4 (1M context)", context: 1000000, release: "2026-11-23" },
   { id: "glm-5.3", name: "GLM-5.3", context: 1000000, release: "2026-08-14" },
   { id: "glm-5.3[1m]", name: "GLM-5.3 (1M context)", context: 1000000, release: "2026-08-14" },
 ]
@@ -1163,9 +1166,25 @@ for (const providerID of GLM_CODING_PROVIDER_IDS) {
   const models = (provider.models ?? {}) as Record<string, RawModel>
   const merged: Record<string, RawModel> = {}
   // Surface the injected ids first so they lead the model picker, preferring
-  // any richer upstream metadata once models.dev publishes the base id.
+  // any richer upstream metadata once models.dev publishes the base id. A
+  // [1m] variant inherits the upstream base model's entry (modalities,
+  // reasoning contract) so only the id, name, and window differ from it.
   for (const m of glmInjectedModels) {
-    merged[m.id] = models[m.id] ?? glmCodingModel(m.id, m.name, m.context, m.release)
+    if (models[m.id]) {
+      merged[m.id] = models[m.id]
+      continue
+    }
+    const base = m.id.endsWith("[1m]")
+      ? (models[m.id.slice(0, -"[1m]".length)] as { limit?: Record<string, unknown> } | undefined)
+      : undefined
+    merged[m.id] = base
+      ? ({
+          ...cloneJsonValue(base),
+          id: m.id,
+          name: m.name,
+          limit: { ...base.limit, context: m.context },
+        } as RawModel)
+      : glmCodingModel(m.id, m.name, m.context, m.release)
   }
   for (const [mid, model] of Object.entries(models)) {
     if (!merged[mid]) merged[mid] = model
@@ -1174,8 +1193,9 @@ for (const providerID of GLM_CODING_PROVIDER_IDS) {
 }
 
 // General Z.AI / Zhipu PAYG APIs (api.z.ai/api/paas/v4 and
-// open.bigmodel.cn/api/paas/v4) keep GLM-5.3+. The [1m] long-context
-// variants stay scoped to the coding endpoints where the suffix is documented.
+// open.bigmodel.cn/api/paas/v4) keep GLM-5.3+, led by the GLM-5.4 flagship.
+// The [1m] long-context variants stay scoped to the coding endpoints where
+// the suffix is documented.
 if (!fetched["zai"]) {
   fetched["zai"] = {
     id: "zai",
@@ -1192,6 +1212,7 @@ for (const providerID of GLM_PAYG_PROVIDER_IDS) {
   if (!provider) continue
   const models = (provider.models ?? {}) as Record<string, RawModel>
   const merged: Record<string, RawModel> = {
+    "glm-5.4": models["glm-5.4"] ?? glmCodingModel("glm-5.4", "GLM-5.4", 1000000, "2026-11-23"),
     "glm-5.3": models["glm-5.3"] ?? glmCodingModel("glm-5.3", "GLM-5.3", 1000000, "2026-08-14"),
   }
   for (const [mid, model] of Object.entries(models)) {
@@ -1434,6 +1455,7 @@ if (anthropic?.models) {
 // (~5 MB -> ~3 MB) without ever being consumed. If a future schema change
 // starts consuming one of these, remove it from the corresponding list.
 const UNUSED_MODEL_FIELDS = [
+  "canonical_model_id",
   "description",
   "knowledge",
   "last_updated",

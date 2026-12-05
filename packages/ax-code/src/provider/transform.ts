@@ -710,6 +710,17 @@ export namespace ProviderTransform {
     return segment.includes("minimax-m3") || api.includes("minimax-m3")
   }
 
+  // MiniMax-M4: thinking is always on (`thinking: {type: "disabled"}` 400s)
+  // and depth is tuned with `output_config.effort` (low/medium/high/xhigh/max,
+  // server default max) on the Anthropic-compatible route. Temperature and
+  // top_p are ignored server-side. Only the first-party Anthropic route is
+  // verified; gateway OpenAI-compatible deployments keep generic handling.
+  function isMinimaxM4(model: Provider.Model): boolean {
+    const segment = modelIdFinalSegment(model.id).toLowerCase()
+    const api = model.api.id.toLowerCase()
+    return segment.includes("minimax-m4") || api.includes("minimax-m4")
+  }
+
   function minimaxThinkingForcedOn(model: Provider.Model): boolean {
     return isMiniMaxThinkingForcedOn(model.api.id) || isMiniMaxThinkingForcedOn(model.id)
   }
@@ -988,6 +999,24 @@ export namespace ProviderTransform {
     }
   }
 
+  function minimaxM4ReasoningVariants(model: Provider.Model): Record<string, Record<string, any>> | undefined {
+    if (!isMinimaxM4(model)) return undefined
+    // Only the first-party Anthropic route documents output_config.effort;
+    // gateway OpenAI-compatible deployments stay on generic handling.
+    if (model.api.npm !== "@ai-sdk/anthropic") return undefined
+    // M4 always thinks, so there is no `none` variant; effort tunes depth.
+    // The AI SDK's anthropic effort enum stops at max (no xhigh), and the
+    // server defaults to max when no effort is sent. `deep` mirrors glm5:
+    // autonomous/recovery deep must not lower the effort.
+    return {
+      low: { effort: "low" },
+      medium: { effort: "medium" },
+      high: { effort: "high" },
+      max: { effort: "max" },
+      deep: { effort: "max" },
+    }
+  }
+
   function kimiAnthropicReasoningVariants(model: Provider.Model): Record<string, Record<string, any>> | undefined {
     if (!isKimiFamily(model)) return undefined
     if (!["@ai-sdk/anthropic", "@ai-sdk/google-vertex/anthropic"].includes(model.api.npm)) return undefined
@@ -1025,12 +1054,15 @@ export namespace ProviderTransform {
 
     const id = model.id.toLowerCase()
 
-    // GLM 5.2 / MiniMax M3 / Kimi-on-Anthropic have documented effort knobs.
-    // Keep the older family-wide empty return below for everything else.
+    // GLM 5.2 / MiniMax M3 / MiniMax M4 / Kimi-on-Anthropic have documented
+    // effort knobs. Keep the older family-wide empty return below for
+    // everything else.
     const glm52Variants = glm52ReasoningVariants(model)
     if (glm52Variants) return glm52Variants
     const minimaxM3Variants = minimaxM3ReasoningVariants(model)
     if (minimaxM3Variants) return minimaxM3Variants
+    const minimaxM4Variants = minimaxM4ReasoningVariants(model)
+    if (minimaxM4Variants) return minimaxM4Variants
     const kimiAnthropicVariants = kimiAnthropicReasoningVariants(model)
     if (kimiAnthropicVariants) return kimiAnthropicVariants
 
@@ -1382,11 +1414,19 @@ export namespace ProviderTransform {
             }
     }
 
-    // M3.1+ rejects disabled thinking on every route; drop a configured or
-    // policy-supplied disable instead of sending a request that 400s.
-    if (isMinimaxM3(model) && minimaxThinkingForcedOn(model) && result.thinking?.type === "disabled") {
-      const { thinking: _thinking, ...rest } = result
-      result = rest
+    // M3.1+ and M4 reject disabled thinking on every route; drop a configured
+    // or policy-supplied disable instead of sending a request that 400s.
+    if ((isMinimaxM3(model) && minimaxThinkingForcedOn(model)) || isMinimaxM4(model)) {
+      if (result.thinking?.type === "disabled") {
+        const { thinking: _thinking, ...rest } = result
+        result = rest
+      }
+      // `effort: "none"` is the same rejection on M4 (reasoning.effort=none
+      // maps to disabled thinking); the documented floor is low.
+      if (isMinimaxM4(model) && result.effort === "none") {
+        const { effort: _effort, ...rest } = result
+        result = rest
+      }
     }
 
     if ((family === "deepseek-v4" || family === "minimax-m3") && result.thinking?.type === "disabled") {
@@ -1562,6 +1602,12 @@ export namespace ProviderTransform {
     // chat template is told not to. Harmless if the backend ignores it.
     if (isMinimax(model) && model.api.npm === "@ai-sdk/openai-compatible") {
       return { chat_template_kwargs: { enable_thinking: false } }
+    }
+    // MiniMax-M4 cannot stop thinking (disabled 400s), so auxiliary calls
+    // take the cheapest depth instead. The server default is max, which
+    // would bill a full reasoning pass for a title.
+    if (isMinimaxM4(model) && model.api.npm === "@ai-sdk/anthropic") {
+      return { effort: "low" }
     }
 
     return {}
