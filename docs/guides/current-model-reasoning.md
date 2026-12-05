@@ -13,6 +13,7 @@ AX Code selects reasoning controls using the upstream model ID and SDK protocol.
 | Model IDs                                                | Available effort                                        | Autonomous / repeated tool failure | Auxiliary requests           |
 | -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------- | ---------------------------- |
 | `qwen3.8-max`, `qwen3.8-flash`, `qwen4-max-preview`      | low, medium, xhigh; high is an existing alias for xhigh | xhigh                              | Thinking disabled            |
+| `qwen4-max` (GA)                                         | low, high, xhigh; deep aliases xhigh                    | xhigh                              | Thinking disabled            |
 | `glm-5.3` (and later `glm-5.x` releases)                 | low, high, max; deep aliases max                        | max                                | Low effort; thinking enabled |
 | `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-flash` | low, high, max                                          | high; explicit xdeep selects max   | Thinking disabled            |
 | `MiniMax-M3`                                             | Existing thinking / none switch; no effort levels       | Provider thinking default          | Thinking disabled            |
@@ -23,7 +24,7 @@ Explicit model/agent reasoning options and selected variants override automatic 
 
 ## Qwen option conflicts and forced tools
 
-Qwen 3.8 accepts either `reasoning_effort` or `thinking_budget`, never both. An explicit thinking budget suppresses automatic effort selection. When merged options contain both an effort and a budget, effort wins. `high` and `max` normalize to `xhigh`, `minimal` to `low`, and `none` disables thinking. Alibaba plan routes retain their existing token-budget ceiling, including the bounded fallback when no effort is selected. These mappings follow the [Alibaba Chat API](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions).
+Qwen 3.8 accepts either `reasoning_effort` or `thinking_budget`, never both. An explicit thinking budget suppresses automatic effort selection. When merged options contain both an effort and a budget, effort wins. `high` and `max` normalize to `xhigh`, `minimal` to `low`, and `none` disables thinking. The Qwen 4 Max GA release keeps the same mutual exclusion but has its own ladder: `high` is a real level below `xhigh` (the GA server default), and only `max` normalizes to `xhigh`. Alibaba plan routes retain their existing token-budget ceiling, including the bounded fallback when no effort is selected. These mappings follow the [Alibaba Chat API](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions).
 
 Qwen thinking mode rejects forced tool calls. For `tool_choice: required`, AX Code disables thinking for that request and removes incompatible effort, budget and preservation options. Subsequent automatic tool turns resume the selected effort. The existing DeepSeek required-tool handling also keeps thinking disabled for that request, as required by its [thinking-mode API](https://api-docs.deepseek.com/guides/thinking_mode/).
 

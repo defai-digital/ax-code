@@ -8,6 +8,7 @@ changes belong to AX Coder.
 
 ### Added
 
+- Add Qwen 4 Max GA (`qwen4-max`) on the Alibaba Token Plan routes with its own `qwen4` reasoning profile: low/high/xhigh effort variants (deep aliases xhigh), `max` normalizing to xhigh, `none` disabling thinking, and effort mutually exclusive with `thinking_budget`. The 3.8 `high`→xhigh alias is unchanged.
 - Add MiniMax-M4 reasoning effort levels (low, medium, high, max; deep aliases max) on MiniMax's Anthropic-compatible route. Thinking stays always-on as the API requires: disabled-thinking and `effort: none` options are stripped instead of sending a rejected request, and auxiliary requests use low effort.
 
 ### Changed

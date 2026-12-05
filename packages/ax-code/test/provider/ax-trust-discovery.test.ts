@@ -657,8 +657,8 @@ test("fills a namespaced Qwen card from the vendor catalog", async () => {
         expect(model.release_date).toBe("2026-08-26")
         expect(model.limit).toEqual({ context: 1_000_000, output: 131_072 })
         expect(model.capabilities).toMatchObject({ reasoning: true, toolcall: true, input: { image: true } })
-        // The snapshot row declares no interleaved field, so none is claimed.
-        expect(model.capabilities.interleaved).toBe(false)
+        // The vendor catalog row declares DashScope's reasoning_content replay.
+        expect(model.capabilities.interleaved).toEqual({ field: "reasoning_content" })
         expect(model.variants).toMatchObject({
           low: { reasoningEffort: "low" },
           medium: { reasoningEffort: "medium" },

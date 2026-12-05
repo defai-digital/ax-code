@@ -31680,6 +31680,53 @@
         "release_date": "2026-11-23",
         "temperature": true,
         "tool_call": true
+      },
+      "alibaba/qwen4-35b-a3b": {
+        "attachment": true,
+        "family": "qwen",
+        "id": "alibaba/qwen4-35b-a3b",
+        "limit": {
+          "context": 991808,
+          "output": 131072
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen4 35B A3B (Alibaba Cloud)",
+        "reasoning": true,
+        "release_date": "2026-12-04",
+        "temperature": true,
+        "tool_call": true
+      },
+      "atlascloud/grok-4-5": {
+        "attachment": true,
+        "family": "grok",
+        "id": "atlascloud/grok-4-5",
+        "limit": {
+          "context": 500000,
+          "output": 500000
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Grok 4.5 (AtlasCloud)",
+        "reasoning": true,
+        "release_date": "2026-07-08",
+        "temperature": true,
+        "tool_call": true
       }
     }
   },
@@ -31823,7 +31870,8 @@
           "input": [
             "text",
             "image",
-            "video"
+            "video",
+            "pdf"
           ],
           "output": [
             "text"
@@ -31832,6 +31880,9 @@
         "limit": {
           "context": 1000000,
           "output": 131072
+        },
+        "interleaved": {
+          "field": "reasoning_content"
         }
       },
       "qwen3.8-flash": {
@@ -31856,6 +31907,37 @@
         "limit": {
           "context": 1000000,
           "output": 131072
+        },
+        "interleaved": {
+          "field": "reasoning_content"
+        }
+      },
+      "qwen4-max": {
+        "attachment": true,
+        "family": "qwen",
+        "id": "qwen4-max",
+        "limit": {
+          "context": 1000000,
+          "output": 262144
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen4 Max 🌐",
+        "reasoning": true,
+        "release_date": "2026-11-16",
+        "temperature": true,
+        "tool_call": true,
+        "interleaved": {
+          "field": "reasoning_content"
         }
       }
     }
@@ -58864,7 +58946,7 @@
         "family": "mythomax",
         "id": "Gryphe/MythoMax-L2-13b",
         "limit": {
-          "context": 8192,
+          "context": 4096,
           "output": 3200
         },
         "modalities": {
@@ -74445,6 +74527,28 @@
         "release_date": "2026-11-23",
         "temperature": true,
         "tool_call": true
+      },
+      "stealth/tinsel-alpha": {
+        "attachment": true,
+        "id": "stealth/tinsel-alpha",
+        "limit": {
+          "context": 1048576,
+          "output": 1048576
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Tinsel Alpha",
+        "reasoning": true,
+        "release_date": "2026-12-04",
+        "tool_call": true
       }
     }
   },
@@ -84449,6 +84553,30 @@
         "release_date": "2026-12-01",
         "temperature": true,
         "tool_call": true
+      },
+      "qwen4-35b-a3b": {
+        "attachment": true,
+        "family": "qwen",
+        "id": "qwen4-35b-a3b",
+        "limit": {
+          "context": 991808,
+          "output": 262144
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen4 35B A3B",
+        "reasoning": true,
+        "release_date": "2026-12-04",
+        "temperature": true,
+        "tool_call": true
       }
     }
   },
@@ -93671,8 +93799,8 @@
         "family": "qwen",
         "id": "qwen4-35b-a3b",
         "limit": {
-          "context": 1000000,
-          "output": 131072
+          "context": 131072,
+          "output": 33792
         },
         "modalities": {
           "input": [
@@ -112614,30 +112742,6 @@
           "output": 64000
         }
       },
-      "anthropic/claude-sonnet-4-5": {
-        "id": "anthropic/claude-sonnet-4-5",
-        "name": "Claude Sonnet 4.5 (latest)",
-        "family": "claude-sonnet",
-        "attachment": true,
-        "reasoning": true,
-        "tool_call": true,
-        "temperature": true,
-        "release_date": "2025-09-29",
-        "modalities": {
-          "input": [
-            "text",
-            "image",
-            "pdf"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "limit": {
-          "context": 200000,
-          "output": 64000
-        }
-      },
       "Qwen/Qwen3.6-35B-A3B-FP8": {
         "id": "Qwen/Qwen3.6-35B-A3B-FP8",
         "name": "Qwen 3.6 35B A3B FP8",
@@ -112944,51 +113048,6 @@
           "context": 400000,
           "input": 272000,
           "output": 128000
-        }
-      },
-      "openai/o4-mini": {
-        "id": "openai/o4-mini",
-        "name": "o4-mini",
-        "family": "o-mini",
-        "attachment": true,
-        "reasoning": true,
-        "tool_call": true,
-        "temperature": false,
-        "release_date": "2025-04-16",
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "limit": {
-          "context": 200000,
-          "output": 100000
-        }
-      },
-      "openai/o3-mini": {
-        "id": "openai/o3-mini",
-        "name": "o3-mini",
-        "family": "o-mini",
-        "attachment": false,
-        "reasoning": true,
-        "tool_call": true,
-        "temperature": false,
-        "release_date": "2024-12-20",
-        "modalities": {
-          "input": [
-            "text"
-          ],
-          "output": [
-            "text"
-          ]
-        },
-        "limit": {
-          "context": 200000,
-          "output": 100000
         }
       },
       "openai/o3": {
@@ -134415,7 +134474,8 @@
           "input": [
             "text",
             "image",
-            "video"
+            "video",
+            "pdf"
           ],
           "output": [
             "text"
@@ -134424,6 +134484,9 @@
         "limit": {
           "context": 1000000,
           "output": 131072
+        },
+        "interleaved": {
+          "field": "reasoning_content"
         }
       },
       "qwen3.8-flash": {
@@ -134448,6 +134511,37 @@
         "limit": {
           "context": 1000000,
           "output": 131072
+        },
+        "interleaved": {
+          "field": "reasoning_content"
+        }
+      },
+      "qwen4-max": {
+        "attachment": true,
+        "family": "qwen",
+        "id": "qwen4-max",
+        "limit": {
+          "context": 1000000,
+          "output": 262144
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "video",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "name": "Qwen4 Max 🌐",
+        "reasoning": true,
+        "release_date": "2026-11-16",
+        "temperature": true,
+        "tool_call": true,
+        "interleaved": {
+          "field": "reasoning_content"
         }
       }
     }
@@ -151110,8 +151204,8 @@
         "family": "glm",
         "id": "GLM-5.3",
         "limit": {
-          "context": 1048576,
-          "output": 1048576
+          "context": 131072,
+          "output": 131072
         },
         "modalities": {
           "input": [

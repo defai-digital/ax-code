@@ -2917,6 +2917,7 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
         "qwen3.7-plus",
         "qwen3.8-flash",
         "qwen3.8-max",
+        "qwen4-max",
         "wan2.7-image",
         "wan2.7-image-pro",
       ]
@@ -2932,6 +2933,11 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
       expect(tokenPlan.models["qwen3.8-max"].capabilities.toolcall).toBe(true)
       expect(tokenPlan.models["qwen3.8-flash"].capabilities.input.image).toBe(true)
       expect(tokenPlan.models["qwen3.8-flash"].capabilities.toolcall).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.input.image).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.toolcall).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.reasoning).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].limit.context).toBe(1_000_000)
+      expect(codingPlan.models["qwen4-max"]).toBeUndefined()
       expect(tokenPlan.models["qwen3.8-max-preview"]).toBeUndefined()
       expect(codingPlan.models["qwen3.8-flash"]).toBeUndefined()
       expect(codingPlan.models["qwen3.8-max"]).toBeUndefined()

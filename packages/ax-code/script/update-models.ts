@@ -817,6 +817,15 @@ function cloneProvider(sourceID: string, targetID: string, overrides: { name: st
   }
 }
 
+// The clone below replaces the upstream token-plan records with the
+// coding-plan shape. Stash the upstream token-plan rows first so
+// tokenPlanOnlyModels injection can prefer Alibaba's own catalog entry (with
+// its interleaved reasoning contract and full modality list) over reseller
+// fallbacks.
+const upstreamTokenPlanModels: Record<string, Record<string, RawModel> | undefined> = {
+  "alibaba-token-plan": fetched["alibaba-token-plan"]?.models as Record<string, RawModel> | undefined,
+  "alibaba-token-plan-cn": fetched["alibaba-token-plan-cn"]?.models as Record<string, RawModel> | undefined,
+}
 cloneProvider("alibaba-coding-plan", "alibaba-token-plan", {
   name: "Alibaba Token Plan",
   api: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
@@ -827,7 +836,6 @@ cloneProvider("alibaba-coding-plan-cn", "alibaba-token-plan-cn", {
   api: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
   env: ["ALIBABA_TOKEN_PLAN_CN_API_KEY", "ALIBABA_TOKEN_PLAN_API_KEY"],
 })
-
 // Trim Alibaba plan providers to the curated set of chat/reasoning/image models
 // served through each plan. Alibaba enforces exact-string model allowlists that
 // DIFFER per plan (verified 2026-08-18 against the official docs):
@@ -838,7 +846,8 @@ cloneProvider("alibaba-coding-plan-cn", "alibaba-token-plan-cn", {
 //   Token Plan (QwenCloud Personal + Team; verified 2026-08-28):
 //     https://docs.qwencloud.com/token-plan/personal/token-plan-personal-overview
 //     https://docs.qwencloud.com/token-plan/team/token-plan-team-overview
-//     qwen3.8-max, qwen3.8-flash, qwen3.7-max, qwen3.7-plus, qwen3.6-plus,
+//     qwen4-max, qwen3.8-max, qwen3.8-flash, qwen3.7-max, qwen3.7-plus,
+//     qwen3.6-plus,
 //     qwen3.6-flash, deepseek-v4-*, kimi-k2.7-code/2.6/2.5, glm-5.2/5.1/5,
 //     MiniMax-M2.5, qwen-image/wan images.
 //     Coding Plan still has no Qwen 3.8 SKUs.
@@ -982,13 +991,40 @@ for (const [id, planModels] of Object.entries(alibabaPlanModels)) {
   fetched[id].models = kept
 }
 
-// Token Plan allowlist (not Coding Plan): Qwen 3.8 Max and Flash.
+// Token Plan allowlist (not Coding Plan): Qwen 4 Max GA and Qwen 3.8 Max/Flash.
 // Keep the GA ids only; the *-preview alias is stripped below.
-const tokenPlanOnlyModels = ["qwen3.8-max", "qwen3.8-flash"] as const
+const tokenPlanOnlyModels = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"] as const
 const tokenPlanOnlyNames = {
+  "qwen4-max": "Qwen4 Max",
   "qwen3.8-max": "Qwen3.8 Max",
   "qwen3.8-flash": "Qwen3.8 Flash",
 } as const
+const tokenPlanQwen4Max = {
+  id: "qwen4-max",
+  name: tokenPlanOnlyNames["qwen4-max"],
+  description: "Flagship multimodal model for coding, office productivity, frontend design, and complex agentic tasks",
+  family: "qwen",
+  attachment: true,
+  reasoning: true,
+  tool_call: true,
+  interleaved: {
+    field: "reasoning_content",
+  },
+  structured_output: true,
+  temperature: true,
+  release_date: "2026-11-16",
+  last_updated: "2026-11-16",
+  modalities: {
+    input: ["text", "image", "video", "pdf"],
+    output: ["text"],
+  },
+  open_weights: false,
+  limit: {
+    context: 1000000,
+    output: 262144,
+  },
+  status: "active",
+} as RawModel
 const tokenPlanQwen38Max = {
   id: "qwen3.8-max",
   name: tokenPlanOnlyNames["qwen3.8-max"],
@@ -1037,6 +1073,7 @@ const tokenPlanQwen38Flash = {
   status: "active",
 } as RawModel
 const tokenPlanOnlyDefaults = {
+  "qwen4-max": tokenPlanQwen4Max,
   "qwen3.8-max": tokenPlanQwen38Max,
   "qwen3.8-flash": tokenPlanQwen38Flash,
 } as const
@@ -1046,7 +1083,10 @@ for (const id of ["alibaba-token-plan", "alibaba-token-plan-cn"]) {
   for (const mid of tokenPlanOnlyModels) {
     if (models[mid]) continue
     const fallback =
-      fetched["opencode-go"]?.models?.[mid] ?? existing["opencode-go"]?.models?.[mid] ?? existing[id]?.models?.[mid]
+      upstreamTokenPlanModels[id]?.[mid] ??
+      fetched["opencode-go"]?.models?.[mid] ??
+      existing["opencode-go"]?.models?.[mid] ??
+      existing[id]?.models?.[mid]
     const base = fallback ? cloneJsonValue(fallback) : cloneJsonValue(tokenPlanOnlyDefaults[mid])
     models[mid] = {
       ...base,
@@ -1271,7 +1311,7 @@ for (const [id, doc] of Object.entries(docOverrides)) {
 // these with input modalities ["text","image","video"] but attachment=false,
 // which leaves ax-code's picker refusing image uploads even though the upstream
 // API accepts them. Override here so the capability flag matches the modality.
-const alibabaAttachmentForceTrue = ["qwen3.7-plus", "qwen3.8-max", "qwen3.8-flash"]
+const alibabaAttachmentForceTrue = ["qwen3.7-plus", "qwen3.8-max", "qwen3.8-flash", "qwen4-max"]
 for (const id of ["alibaba-coding-plan", "alibaba-coding-plan-cn", "alibaba-token-plan", "alibaba-token-plan-cn"]) {
   const models = fetched[id]?.models as Record<string, { attachment?: boolean }> | undefined
   if (!models) continue

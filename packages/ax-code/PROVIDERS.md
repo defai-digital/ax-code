@@ -27,7 +27,7 @@ Display names do not determine model support or protocol dialects. Catalog famil
 
 ## Protocol profiles and request compilation
 
-`protocol-profile.ts` owns provider option namespaces, reasoning dialect classification and schema dialects. Repository-prefixed model IDs do not automatically grant a native provider contract. For an explicitly qualified deployment, `model.options.protocolProfile` may select `qwen3.8`, `glm5.3`, `deepseek-v4`, `minimax-m3`, or `minimax-m2.7`. `openai-compatible` opts out of these native reasoning profiles. These local controls never become API body fields.
+`protocol-profile.ts` owns provider option namespaces, reasoning dialect classification and schema dialects. Repository-prefixed model IDs do not automatically grant a native provider contract. For an explicitly qualified deployment, `model.options.protocolProfile` may select `qwen3.8`, `qwen4`, `glm5.3`, `deepseek-v4`, `minimax-m3`, or `minimax-m2.7`. `openai-compatible` opts out of these native reasoning profiles. These local controls never become API body fields.
 
 `Provider.getLanguage()` prepares every V3 language model with the final request compiler. Primary sessions and auxiliary generation therefore pass through the same boundary after their options and middleware have been applied. The compiler normalizes history and schemas, applies the profile's required-tool/reasoning constraints, rejects undeclared tool use and invalid output budgets, and caps output at the deployment's declared output limit. `model.options.structuredOutput: false` explicitly rejects JSON output requests. Compilation preserves caller data and is idempotent.
 

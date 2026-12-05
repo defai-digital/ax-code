@@ -99,6 +99,14 @@ describe("isModelSupportedForProvider", () => {
     expect(isModelSupportedForProvider("groq", "openai/gpt-oss-safeguard-20b")).toBe(false)
   })
 
+  test("keeps Qwen 4 Max GA on the Alibaba plan routes", () => {
+    expect(isModelSupportedForProvider("alibaba-token-plan", "qwen4-max")).toBe(true)
+    expect(isModelSupportedForProvider("alibaba-token-plan-cn", "qwen4-max")).toBe(true)
+    expect(isModelSupportedForProvider("alibaba-coding-plan", "qwen4-max")).toBe(true)
+    // Older Qwen chat SKUs stay below the plan floor.
+    expect(isModelSupportedForProvider("alibaba-token-plan", "qwen3.6-plus")).toBe(false)
+  })
+
   test("applies OpenAI and GLM provider filters from model probes", () => {
     expect(isModelSupportedForProvider("openai", "gpt-4.1")).toBe(true)
     expect(isModelSupportedForProvider("openai", "gpt-3.5")).toBe(false)

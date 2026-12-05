@@ -942,6 +942,15 @@ export namespace ProviderTransform {
         high: { reasoningEffort: "xhigh" }, // Keep the existing user-facing alias.
         xhigh: { reasoningEffort: "xhigh" },
       }
+    if (family === "qwen4")
+      return {
+        low: { reasoningEffort: "low" },
+        high: { reasoningEffort: "high" }, // A real GA level, not the 3.8 alias.
+        xhigh: { reasoningEffort: "xhigh" },
+        // The GA server default is high; autonomous/recovery deep must not
+        // land below the top tier.
+        deep: { reasoningEffort: "xhigh" },
+      }
     if (family === "glm5" || family === "deepseek-v4")
       return {
         low: { reasoningEffort: "low" },
@@ -1244,8 +1253,11 @@ export namespace ProviderTransform {
       result["enable_thinking"] = true
       // No explicit `requested` — alibabaThinkingBudget picks the model-aware
       // default (QWEN37_ALIBABA_THINKING_BUDGET for Max/Plus, generic 8k
-      // otherwise) when requested is undefined.
-      if (family !== "qwen3.8") result["thinking_budget"] = alibabaThinkingBudget(input.model)
+      // otherwise) when requested is undefined. The qwen3.8/qwen4 effort
+      // contracts reject effort and budget together, so the budget is only
+      // re-established in sanitizeOptions when no effort is selected.
+      if (family !== "qwen3.8" && family !== "qwen4")
+        result["thinking_budget"] = alibabaThinkingBudget(input.model)
       if (input.longAgent) {
         // preserve_thinking keeps reasoning state across turns for long-agent execution.
         // Opt-out: set preserveThinking: false in provider options to disable it
@@ -1350,7 +1362,7 @@ export namespace ProviderTransform {
       const { reasoning_effort: snakeEffort, ...rest } = result
       result = snakeEffort === undefined ? rest : { ...rest, reasoningEffort: rest.reasoningEffort ?? snakeEffort }
     }
-    if (family === "qwen3.8") {
+    if (family === "qwen3.8" || family === "qwen4") {
       // Qwen rejects forced tools while thinking. Disable only this request;
       // keep required-tool semantics and resume thinking on the next request.
       const {
@@ -1362,8 +1374,10 @@ export namespace ProviderTransform {
         thinkingConfig: _thinkingConfig,
         ...rest
       } = result
+      // 3.8 aliases `high` to xhigh; on the GA ladder `high` is a real level
+      // and only `max` means the top tier.
       const effort =
-        requestedEffort === "high" || requestedEffort === "max"
+        requestedEffort === "max" || (family === "qwen3.8" && requestedEffort === "high")
           ? "xhigh"
           : requestedEffort === "minimal"
             ? "low"
@@ -1381,7 +1395,7 @@ export namespace ProviderTransform {
               ...(preserve !== undefined ? { preserve_thinking: preserve } : {}),
             }
     }
-    if (isAlibabaThinkingModel(model) && family !== "qwen3.8") {
+    if (isAlibabaThinkingModel(model) && family !== "qwen3.8" && family !== "qwen4") {
       // Strip incompatible thinking shapes (Anthropic block, reasoning-effort
       // variants) that user config or other transforms may have layered in,
       // then re-establish the documented DashScope pair with a clamped
@@ -1568,7 +1582,7 @@ export namespace ProviderTransform {
     if (family === "glm5") return { reasoningEffort: "low", thinking: { type: "enabled" } }
     if (isOpenRouterGlm5(model) && model.capabilities.reasoning !== false) return { reasoning: { effort: "low" } }
     if (family === "deepseek-v4") return { thinking: { type: "disabled" } }
-    if (family === "qwen3.8") return { enable_thinking: false }
+    if (family === "qwen3.8" || family === "qwen4") return { enable_thinking: false }
     if (family === "minimax-m3")
       return minimaxThinkingForcedOn(model)
         ? { reasoning_split: true }
