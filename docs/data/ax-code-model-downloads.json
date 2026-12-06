@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checkedAt": "2026-11-26T07:51:41.515Z",
+  "checkedAt": "2026-12-06T07:51:59.388Z",
   "models": [
     {
       "repo": "AutomatosX/AX-Tiel-Coder-35B-A3B-MLX-AXQ-MXFP4-MTP",
@@ -15,20 +15,6 @@
       "private": false,
       "gated": false,
       "license": "apache-2.0"
-    },
-    {
-      "repo": "AutomatosX/AX-Swift-1.5-Qwen3.8-27B-MLX-AXQ-MXFP4-MTP",
-      "revision": "7eb310ab9404282fcb86110eb8457f9ede382f13",
-      "private": false,
-      "gated": false,
-      "license": "other"
-    },
-    {
-      "repo": "AutomatosX/AX-Swift-1.5-Qwen3.8-27B-MLX-AXQ-MXFP8-MTP",
-      "revision": "95fe83ce73e5bc8dbe60f1b5cea8fd0d707286d6",
-      "private": false,
-      "gated": false,
-      "license": "other"
     },
     {
       "repo": "AutomatosX/AX-Cyber-Tiel-Coder-35B-A3B-MLX-AXQ-MXFP4-MTP",
@@ -46,17 +32,24 @@
     },
     {
       "repo": "AutomatosX/AX-Qwen3.8-Flash-Next-MLX-AXQ-MXFP4-MTP",
-      "revision": "83c03bbd0c3a3189c65968730b5d0fe2d8a07bef",
+      "revision": "c3e664ee9f055135da455fbe2d34ff626ac0fdfb",
+      "private": false,
+      "gated": false,
+      "license": "other"
+    },
+    {
+      "repo": "AutomatosX/AX-Qwen3.8-27B-Tendem-DFlash2-NVFP4",
+      "revision": "04425ca60984fef39660857f9093e38bc4590f45",
       "private": false,
       "gated": false,
       "license": "apache-2.0"
     },
     {
-      "repo": "AutomatosX/AX-Qwen3.8-Flash-Next-MLX-AXQ-6bit-MTP",
-      "revision": "52002d136a7842a612feb2fd4ddb32baa8ad64c9",
+      "repo": "AutomatosX/AX-Qwen3.8-27B-Tendem-DFlash2",
+      "revision": "b5e582a9f6ed344f71398deb2aa2a9bd6bc709e4",
       "private": false,
       "gated": false,
-      "license": "other"
+      "license": "apache-2.0"
     }
   ]
 }
