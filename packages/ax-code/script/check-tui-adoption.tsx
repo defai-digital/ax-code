@@ -19,18 +19,103 @@ const { TuiConfigProvider } = await import("../src/cli/tui/context/tui-config")
 const { LanguageProvider } = await import("../src/cli/tui/context/language")
 const { ThemeProvider } = await import("../src/cli/tui/context/theme")
 const { KeybindProvider } = await import("../src/cli/tui/context/keybind")
+const { RouteOutlet, RouteProvider, useRoute } = await import("../src/cli/tui/context/route")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
 const { DialogProvider, DialogStack, useDialog } = await import("../src/cli/tui/ui/dialog")
 const { CommandProvider, useCommandDialog } = await import("../src/cli/tui/component/dialog-command")
 const { createCommandExecutor } = await import("../src/cli/tui/component/command-execution")
 const { DialogSelect } = await import("../src/cli/tui/ui/dialog-select")
 const { Keybinds } = await import("../src/config/schema")
-const { createEffect, createRoot, createSignal, flush } = await import("solid-js")
+const { createEffect, createRoot, createSignal, flush, onCleanup, Show } = await import("solid-js")
 const { DialogPrivateGpuConnect } = await import("../src/cli/tui/component/dialog-private-gpu")
 const { PRIVATE_GPU_VENDORS } = await import("../src/provider/private-gpu/presets")
 const { DialogImagePreview } = await import("../src/cli/tui/ui/dialog-image-preview")
 const { ImagePreviewLink } = await import("../src/cli/tui/ui/image-preview-link")
 const { ImageRenderable, TextareaRenderable, getCommandRegistry } = await import("ax-tui")
+
+async function checkRouteOutlet(): Promise<void> {
+  let navigate!: ReturnType<typeof useRoute>["navigate"]
+  const [loaded, setLoaded] = createSignal(false)
+  let homeDisposals = 0
+  let sessionMounts = 0
+  let sessionDisposals = 0
+  function HomeFixture() {
+    onCleanup(() => homeDisposals++)
+    return (
+      <>
+        <box flexGrow={1}>
+          <text>Home screen</text>
+        </box>
+        <text>Home footer</text>
+      </>
+    )
+  }
+  function SessionFixture() {
+    sessionMounts++
+    onCleanup(() => sessionDisposals++)
+    return (
+      <box flexDirection="row" justifyContent="space-between" height="100%">
+        <text>Session transcript</text>
+        <text>Session sidebar</text>
+      </box>
+    )
+  }
+
+  function Routes() {
+    navigate = useRoute().navigate
+    return (
+      <box width="100%" height="100%">
+        <RouteOutlet
+          home={<HomeFixture />}
+          session={
+            <Show when={loaded()} fallback={<text>Loading session</text>}>
+              <SessionFixture />
+            </Show>
+          }
+        />
+      </box>
+    )
+  }
+
+  const setup = await testRender(
+    () => (
+      <RouteProvider>
+        <Routes />
+      </RouteProvider>
+    ),
+    { width: 160, height: 8 },
+  )
+  try {
+    await setup.renderOnce()
+    assert(setup.captureCharFrame().includes("Home screen"))
+    navigate({ type: "session", sessionID: "ses_route_outlet" })
+    await setup.flush()
+    await setup.renderOnce()
+    const loading = setup.captureCharFrame()
+    assert(loading.includes("Loading session"))
+    assert(!loading.includes("Home screen") && !loading.includes("Home footer"))
+    assert.equal(homeDisposals, 1, "navigation must dispose Home before loading the session")
+    assert.equal(sessionMounts, 0, "the session must mount only after the route has loaded")
+
+    setLoaded(true)
+    await setup.flush()
+    await setup.renderOnce()
+    const session = setup.captureCharFrame()
+    assert(!session.includes("Home screen") && !session.includes("Loading session"))
+    assert(session.includes("Session transcript") && session.includes("Session sidebar"))
+    assert.equal(sessionMounts, 1)
+
+    navigate({ type: "home" })
+    await setup.flush()
+    await setup.renderOnce()
+    const home = setup.captureCharFrame()
+    assert(home.includes("Home screen"))
+    assert(!home.includes("Session transcript") && !home.includes("Session sidebar"))
+    assert.equal(sessionDisposals, 1)
+  } finally {
+    setup.renderer.destroy()
+  }
+}
 
 const { useSessionImagePreview, sessionImageAttachments } = await import("../src/cli/tui/routes/session/image-preview")
 const [imageSession, setImageSession] = createSignal("session_preview")
@@ -718,6 +803,7 @@ try {
   setup.renderer.destroy()
   assert.equal((await shutdown.execute(recoveryEntries[0]!, "trigger")).status, "disposed")
   shutdown.dispose()
+  await checkRouteOutlet()
   console.log(
     "AX TUI 2.1 adoption: modal Tab/Shift+Tab, mouse field focus, prompt restoration, PNG fallback/error, repeated disposal, command execution and picker parity passed",
   )

@@ -1696,9 +1696,12 @@ export function Session() {
         tui: tuiConfig,
       }}
     >
-      <box flexDirection="row" height={dimensions().height}>
+      <box flexDirection="row" width="100%" height={dimensions().height}>
+        {/* Let the transcript grow into the space left by the docked sidebar. */}
         <box
           flexGrow={1}
+          flexBasis={0}
+          minWidth={0}
           height={dimensions().height}
           paddingBottom={1}
           paddingTop={1}

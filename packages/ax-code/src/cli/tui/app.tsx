@@ -13,7 +13,7 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "ax-tui/solid"
 import { Clipboard } from "@tui/util/clipboard"
 import { Selection } from "@tui/util/selection"
 import { TextAttributes, resolveRenderLib, type MouseEvent } from "ax-tui"
-import { RouteProvider, useRoute } from "@tui/context/route"
+import { RouteOutlet, RouteProvider, useRoute } from "@tui/context/route"
 import { storePath } from "@solidjs/signals"
 import {
   type Component,
@@ -1554,24 +1554,24 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         </Show>
         <box width={navigation().contentWidth} height="100%" flexShrink={0}>
           <ContentDimensionsProvider value={contentDimensions}>
-            <Show when={route.data.type === "home"}>
-              <Home />
-            </Show>
-            <Show when={route.data.type === "session"}>
-              <Show
-                when={sessionRoute()}
-                fallback={
-                  <box paddingLeft={2} paddingRight={2} paddingTop={1}>
-                    <text fg={theme.textMuted}>{t("common.loading")}</text>
-                  </box>
-                }
-              >
-                {(SessionRoute) => {
-                  const Component = dynamicComponent(SessionRoute)
-                  return <Component />
-                }}
-              </Show>
-            </Show>
+            <RouteOutlet
+              home={<Home />}
+              session={
+                <Show
+                  when={sessionRoute()}
+                  fallback={
+                    <box paddingLeft={2} paddingRight={2} paddingTop={1}>
+                      <text fg={theme.textMuted}>{t("common.loading")}</text>
+                    </box>
+                  }
+                >
+                  {(SessionRoute) => {
+                    const Component = dynamicComponent(SessionRoute)
+                    return <Component />
+                  }}
+                </Show>
+              }
+            />
           </ContentDimensionsProvider>
         </box>
       </box>
