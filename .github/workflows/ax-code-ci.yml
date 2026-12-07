@@ -249,8 +249,9 @@ jobs:
           checkout: "false"
           node-version: "26"
 
+      # These checks use JS tooling. Native runtime jobs build and test PTY separately.
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Verify installed dependency security patches
         run: |

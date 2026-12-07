@@ -82,7 +82,7 @@ function evidenceOf(part: ToolResultPart): Evidence {
     toolName: part.toolName,
     value: text,
   }
-  evidence.set(part, computed)
+  evidence.set(part, computed) // @scan-suppress lifecycle_scan: Weak keys expire with the cached parts.
   return computed
 }
 

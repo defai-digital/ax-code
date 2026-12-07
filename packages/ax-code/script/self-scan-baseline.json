@@ -1255,9 +1255,9 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "f7f85228f73227b399ef131defab79db4ffdd962f88f84db03c17bc071db9687",
+          "fingerprint": "cc28b1631fc0953a082ed503051a53d6a40ac5be58b9067dd0f88a3523822709",
           "file": "src/cli/tui/app-commands.ts",
-          "line": 1077,
+          "line": 1078,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
@@ -1399,17 +1399,17 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "446c67bf792dd85df8390a908777054c1a3ed7673095d4bfd5171c4945cb7ad8",
+          "fingerprint": "0d77131387eb41901574d4a9cf6379a9427af8db00c32ce78662f2c1a343d1db",
           "file": "src/cli/tui/component/dialog-mcp.tsx",
-          "line": 83,
+          "line": 84,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "394a243a0ef454014a7cfc15dfc91155220f824be2f713db95769106eb696f16",
+          "fingerprint": "76a87f8b3ac514aee979fb08e3091fdce352d0e9a9c57d1224958fbd7e012bae",
           "file": "src/cli/tui/component/dialog-provider.tsx",
-          "line": 286,
+          "line": 287,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
@@ -1519,17 +1519,17 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "fe55f2f23c6c8578e80d5036a665e5011eaa8efb948d1533c0c213cac175fb38",
+          "fingerprint": "dd46edb5848333d06431d2f6047d60a55d873c8253ddb290c450eca2a94dabb6",
           "file": "src/cli/tui/component/prompt/prompt-paste.ts",
-          "line": 86,
+          "line": 84,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "e068536afb0fdbf0e311456bfd3e94fc44540f4f61c988114551d97a87c80cff",
+          "fingerprint": "df7429abd8afb4dbb84f46bc11164cb4fecc9c086387a09e0ad766aa0dd2285c",
           "file": "src/cli/tui/component/prompt/prompt-submit-controller.ts",
-          "line": 192,
+          "line": 195,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
@@ -1663,9 +1663,9 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "2bbc66c309ace346bd2eaf27f40502c81163a66767d6e11cf96d4a21d7af8b70",
+          "fingerprint": "d83c748a5b3d9e7f3fc7dd3b9e9e707dc58db223d4e0b41a6cf082331fe82eb7",
           "file": "src/cli/tui/context/kv.tsx",
-          "line": 111,
+          "line": 114,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
@@ -1695,9 +1695,9 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "80e77917e4d5c9063d995561c37403f12c48e18d0677c8ef136e0ea2158f5842",
+          "fingerprint": "48dce1507d31f9ff69b0ad44f1ecfe7ecd3f0364f8a33a1c13c59c67c1615dd3",
           "file": "src/cli/tui/routes/session/index.tsx",
-          "line": 244,
+          "line": 242,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
@@ -1711,9 +1711,9 @@
           "summary": "map_growth:unbounded_growth"
         },
         {
-          "fingerprint": "cae96fceb6e7ba98b87e1dd708ff4bc4eca9d00a4a4f2950dfb368653fb3a006",
+          "fingerprint": "3e6f2055f7cf1c31922b230f954fe1e12de79b34cc58266a55714ff240c02bf4",
           "file": "src/cli/tui/routes/session/index.tsx",
-          "line": 750,
+          "line": 753,
           "severity": "medium",
           "kind": "map_growth:unbounded_growth",
           "summary": "map_growth:unbounded_growth"
