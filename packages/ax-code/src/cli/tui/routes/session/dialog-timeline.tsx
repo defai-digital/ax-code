@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { Locale } from "@/util/locale"
@@ -19,7 +19,7 @@ export function DialogTimeline(props: {
   const sync = useSync()
   const dialog = useDialog()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

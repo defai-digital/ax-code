@@ -1,4 +1,5 @@
-import { createStore } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { flush, createStore } from "solid-js"
 import { describe, expect, test } from "vitest"
 import {
   cancelFollowUpEdit,
@@ -63,7 +64,8 @@ describe("durable follow-up projection", () => {
     Object.defineProperty(item.payload, Symbol("store-node"), { value: {}, enumerable: true })
     const [state, setState] = createStore({ items: [item] })
     expect(durableFollowUps(state.items, "ses_one").map((item) => item.id)).toEqual(["reactive"])
-    setState("items", 0, "status", "paused")
+    setState(storePath("items", 0, "status", "paused"))
+    flush()
     expect(durableFollowUps(state.items, "ses_one")[0].status).toBe("paused")
   })
   test("history explicitly includes completed and cancelled work", () => {

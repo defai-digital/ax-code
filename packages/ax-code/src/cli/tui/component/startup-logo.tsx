@@ -1,4 +1,4 @@
-import { For, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { For, createMemo, createSignal, onCleanup, onSettled } from "solid-js"
 import { RGBA } from "ax-tui"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "ax-tui/solid"
 import { scheduleTuiInterval, scheduleTuiTimeout } from "@tui/util/timer"
@@ -36,9 +36,9 @@ export function StartupLogo(props: { durationMs?: number; onDone: () => void }) 
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
 
-  onMount(() => {
+  onSettled(() => {
     const unbind = bindHiddenTerminalCursor(renderer)
-    onCleanup(unbind)
+    return unbind
   })
 
   const anchor = createMemo(() =>

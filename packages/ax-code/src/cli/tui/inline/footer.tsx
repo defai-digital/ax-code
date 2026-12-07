@@ -1,7 +1,7 @@
 import { PermissionPrompt } from "../routes/session/permission"
 import { QuestionPrompt } from "../routes/session/question"
 import { useDialog } from "../ui/dialog"
-import type { JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
 import { createMemo, Show } from "solid-js"
 import { useTerminalDimensions } from "ax-tui/solid"
 import { useLanguage } from "../context/language"

@@ -41,7 +41,7 @@ describe("tui session list/rename SDK-error handling", () => {
     expect(contents).toMatch(/if \(result\.error\)/)
     // Failures must surface a toast only when the request was not aborted.
     expect(contents).toContain("if (!signal.aborted)")
-    expect(contents).toContain("return info.value")
+    expect(contents).toContain("return previous")
   })
 
   test("workspace session list guards both the load and search resources", async () => {
@@ -50,7 +50,7 @@ describe("tui session list/rename SDK-error handling", () => {
     const guards = contents.match(/if \(result\.error\)/g) ?? []
     expect(guards.length).toBeGreaterThanOrEqual(2)
     expect(contents).toContain("if (!signal.aborted)")
-    expect(contents).toContain("return info.value")
+    expect(contents).toContain("return previous")
   })
 
   test("session rename throws on result.error so the dialog stays open", async () => {

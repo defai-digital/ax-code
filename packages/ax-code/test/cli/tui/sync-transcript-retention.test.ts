@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import { createStore, produce } from "solid-js/store"
+import { flush, createStore } from "solid-js"
 import { createHeadlessProjectionState } from "../../../src/runtime/headless/projection"
 import { subscribeStoreBackedSyncEvents } from "../../../src/cli/tui/context/sync-subscription"
 import { applySessionLeavePrune, applySessionSyncSnapshot } from "../../../src/cli/tui/context/sync-session-store"
@@ -49,7 +49,10 @@ function fixture() {
     },
     maxSessionMessages: 100,
   })
-  const emit = (details: unknown) => listener({ details })
+  const emit = (details: unknown) => {
+    listener({ details })
+    flush()
+  }
   const message = (sessionID: string, id: string) =>
     emit({ type: "message.updated", properties: { info: { id, sessionID } } })
   const part = (sessionID: string, id: string, text: string) =>
@@ -112,27 +115,27 @@ describe("viewed transcript admission", () => {
       f.message("active", "m1")
       f.part("active", "m1", "before")
       f.activate("other")
-      f.setStore(produce((draft) => applySessionLeavePrune(draft, "active")))
+      f.setStore((draft) => applySessionLeavePrune(draft, "active"))
+      flush()
       f.part("active", "m1", "saved while inactive")
       expect(f.state.part.m1).toBeUndefined()
       f.activate("active")
-      f.setStore(
-        produce((draft) =>
-          applySessionSyncSnapshot(draft, "active", {
-            session: { id: "active" },
-            todo: [],
-            diff: [],
-            messages: [
-              {
-                info: { id: "m1", sessionID: "active" },
-                parts: [
-                  { id: "part_m1", messageID: "m1", sessionID: "active", type: "text", text: "saved while inactive" },
-                ],
-              },
-            ],
-          }),
-        ),
+      f.setStore((draft) =>
+        applySessionSyncSnapshot(draft, "active", {
+          session: { id: "active" },
+          todo: [],
+          diff: [],
+          messages: [
+            {
+              info: { id: "m1", sessionID: "active" },
+              parts: [
+                { id: "part_m1", messageID: "m1", sessionID: "active", type: "text", text: "saved while inactive" },
+              ],
+            },
+          ],
+        }),
       )
+      flush()
       expect(f.state.part.m1[0].text).toBe("saved while inactive")
     } finally {
       f.stop()
@@ -156,12 +159,14 @@ describe("viewed transcript admission", () => {
       f.activate("other")
       f.activate("active")
       vi.advanceTimersByTime(20)
+      flush()
       expect(f.state.part.m1[0].text).toBe("text")
       f.emit({
         type: "message.part.delta",
         properties: { sessionID: "active", messageID: "m1", partID: "part_m1", field: "text", delta: " fresh" },
       })
       vi.advanceTimersByTime(20)
+      flush()
       expect(f.state.part.m1[0].text).toBe("text fresh")
     } finally {
       f.stop()

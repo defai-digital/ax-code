@@ -5,7 +5,7 @@
  */
 export {};
 import type { BoxProps, CodeProps, ExtendedIntrinsicElements, InputProps, LinkProps, MarkdownProps, AxTuiComponents, ScrollBoxProps, SpanProps, TextareaProps, TextProps } from "./src/types/elements.js";
-import type { JSX as SolidJSX } from "solid-js";
+import type { Element as SolidElement } from "solid-js";
 type SolidComponent = (props: Record<string, unknown>) => JSX.Element;
 interface JsxProps {
     children?: unknown;
@@ -19,7 +19,7 @@ export declare function Fragment(props: {
     children?: JSX.Element;
 }): JSX.Element;
 export declare namespace JSX {
-    type Element = SolidJSX.Element;
+    type Element = SolidElement;
     interface IntrinsicElements extends ExtendedIntrinsicElements<AxTuiComponents> {
         box: BoxProps;
         text: TextProps;

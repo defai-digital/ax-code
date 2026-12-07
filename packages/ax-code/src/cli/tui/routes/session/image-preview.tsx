@@ -1,5 +1,5 @@
 import type { FilePart, Message, Part } from "@ax-code/sdk/v2"
-import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
+import { createEffect, createMemo, flush, onCleanup, type Accessor } from "solid-js"
 import { useCommandDialog } from "@tui/component/dialog-command"
 import { useLanguage } from "@tui/context/language"
 import { useDialog } from "@tui/ui/dialog"
@@ -41,15 +41,15 @@ export function useSessionImagePreview(input: {
     selected = undefined
   }
   onCleanup(close)
-  createEffect(on(input.sessionID, close, { defer: true }))
-  createEffect(() => {
-    const available = files()
+  createEffect(input.sessionID, close, { defer: true })
+  createEffect(files, (available) => {
     if (selected && !available.some((file) => file.id === selected!.id && file.url === selected!.url)) close()
   })
   const open = (file: FilePart) => {
     // A stale picker or a detached transcript row cannot preview another session.
     if (!files().some((candidate) => candidate.id === file.id && candidate.url === file.url)) return
     dialog.replace(() => <DialogImagePreview file={file} />)
+    flush()
     owned = dialog.stack.at(-1)
     selected = file
   }
@@ -75,6 +75,7 @@ export function useSessionImagePreview(input: {
             }))}
           />
         ))
+        flush()
         owned = dialog.stack.at(-1)
       },
     },

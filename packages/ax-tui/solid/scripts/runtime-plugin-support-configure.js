@@ -5,16 +5,14 @@ import {
   isCoreRuntimeModuleSpecifier,
   runtimeModuleIdForSpecifier
 } from "@defai-digital/ax-tui/runtime-plugin";
-import * as solidJsRuntime from "solid-js";
-import * as solidJsStoreRuntime from "solid-js/store";
+import * as solidJsRuntime from "../runtime.js";
 import * as solidRuntime from "@defai-digital/ax-tui/solid";
 import { ensureSolidTransformPlugin } from "./solid-plugin.js";
 const runtimePluginSupportInstalledKey = /* @__PURE__ */ Symbol.for("ax-code.tui.solid.runtime-plugin-support");
 const defaultRuntimeModules = {
   "ax-tui/solid": solidRuntime,
   "@defai-digital/ax-tui/solid": solidRuntime,
-  "solid-js": solidJsRuntime,
-  "solid-js/store": solidJsStoreRuntime
+  "solid-js": solidJsRuntime
 };
 function normalizeRewriteKey(rewrite) {
   return `${rewrite?.nodeModulesRuntimeSpecifiers ?? true}:${rewrite?.nodeModulesBareSpecifiers ?? false}`;

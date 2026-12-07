@@ -157,18 +157,13 @@ describe("AX Code TUI stability guardrails", () => {
     const loader = await fs.readFile(SOURCE_SOLID_LOADER_SRC, "utf8")
 
     for (const text of [build, loader]) {
-      expect(text).toContain("solid-js/dist/solid.js")
-      expect(text).toContain("solid-js/store/dist/store.js")
-      expect(text).toContain("solid-js/web/dist/web.js")
+      expect(text).toContain("ax-tui/solid/runtime")
+      expect(text).not.toContain("solid-js/store")
+      expect(text).not.toContain("solid-js/web")
     }
     expect(build).toContain(
-      'build.onResolve({ filter: /^solid-js$/ }, () => ({ path: "solid-js/dist/solid.js", external: true }))',
+      'build.onResolve({ filter: /^solid-js$/ }, () => ({ path: "ax-tui/solid/runtime", external: true }))',
     )
-    expect(build).toContain("build.onResolve({ filter: /^solid-js\\/store$/ }")
-    expect(build).toContain("build.onResolve({ filter: /^solid-js\\/web$/ }")
-    expect(loader).toContain('["solid-js",')
-    expect(loader).toContain('["solid-js/store",')
-    expect(loader).toContain('["solid-js/web",')
   })
 
   test("installs dependencies without lifecycle scripts and requires a working release PTY", async () => {
@@ -321,7 +316,7 @@ describe("AX Code TUI stability guardrails", () => {
     // in a per-frame tab title: Ghostty debounces title writes by 75 ms.
     expect(app).toContain("const terminalTitle = createMemo(() => {")
     expect(app).toContain("composeAxCodeTerminalTitle({")
-    expect(app).toContain("setTuiTerminalTitle(terminalTitle(), renderProfile)")
+    expect(app).toContain("setTuiTerminalTitle(title, renderProfile)")
     expect(app).toContain("activity: activity?.label,")
     expect(app).toContain("attention: activity?.attention,")
     expect(app).not.toContain("setTitleSpinnerFrame")
@@ -496,7 +491,7 @@ describe("AX Code TUI stability guardrails", () => {
 
     expect(sessionListDialog).toContain('"session list search failed"')
     expect(sessionListDialog).toContain('message: error instanceof Error ? error.message : "Failed to search sessions"')
-    expect(sessionListDialog).toContain("return info.value")
+    expect(sessionListDialog).toContain("return previous")
 
     expect(workspaceSessionListDialog).toContain('log.warn("workspace session list load failed"')
     expect(workspaceSessionListDialog).toContain('"workspace session list search failed"')
@@ -506,7 +501,7 @@ describe("AX Code TUI stability guardrails", () => {
     expect(workspaceSessionListDialog).toContain(
       'message: error instanceof Error ? error.message : "Failed to search sessions"',
     )
-    expect(workspaceSessionListDialog).toContain("return info.value")
+    expect(workspaceSessionListDialog).toContain("return previous")
   })
 
   test("waits for session rename updates before clearing the dialog", async () => {
@@ -857,9 +852,9 @@ describe("AX Code TUI stability guardrails", () => {
     expect(app).toContain('name: "app-session-fork-retry"')
     expect(app).toContain("if (forkRetryDisposed) return")
     expect(app).toContain('toast.show({ message: uiText("ui.failedToForkSession"), variant: "error" })')
-    expect(app).toContain("if (continued || !sync.data.session_loaded || !args.continue) return")
+    expect(app).toContain("if (continued || !loaded || !args.continue) return")
     expect(app).toContain(
-      "if (startupForkStarted || !sync.data.session_loaded || !args.sessionID || !args.fork) return",
+      "if (startupForkStarted || !loaded || !args.sessionID || !args.fork) return",
     )
     expect(app).toContain('forkSessionWithRetries({ sessionID, source: "continue" })')
     expect(app).toContain('forkSessionWithRetries({ sessionID: args.sessionID, source: "startup" })')
@@ -1185,7 +1180,7 @@ describe("AX Code TUI stability guardrails", () => {
     const session = await fs.readFile(SESSION_ROUTE_SRC, "utf8")
 
     expect(session.indexOf("const sdk = useSDK()")).toBeLessThan(
-      session.indexOf("sdk.setWorkspace(session()?.directory)"),
+      session.indexOf("(directory) => sdk.setWorkspace(directory)"),
     )
   })
 
@@ -1377,7 +1372,7 @@ describe("AX Code TUI stability guardrails", () => {
 
     expect(refreshBody).toContain("syncPromptInputFromRenderable({ autocomplete: options.autocomplete })")
     expect(syncBody).toContain("sanitizePromptInput(raw)")
-    expect(syncBody).toContain('setStore("prompt", "input", value)')
+    expect(syncBody).toContain('setStore(storePath("prompt", "input", value))')
     expect(syncBody).toContain("if (options.autocomplete === false) autocomplete?.hide()")
     expect(syncBody).toContain("autocomplete?.onInput(value)")
     expect(autocomplete).toContain("hide: () => void")
@@ -1449,8 +1444,8 @@ describe("AX Code TUI stability guardrails", () => {
     const dialogConfirm = await fs.readFile(DIALOG_CONFIRM_SRC, "utf8")
 
     expect(dialogConfirm).toContain("backgroundColor={key === store.active ? theme.primary : theme.backgroundElement}")
-    expect(dialogConfirm).toContain('onMouseOver={() => setStore("active", key)}')
-    expect(dialogConfirm).toContain('onMouseDown={() => setStore("active", key)}')
+    expect(dialogConfirm).toContain('onMouseOver={() => setStore(storePath("active", key))}')
+    expect(dialogConfirm).toContain('onMouseDown={() => setStore(storePath("active", key))}')
   })
 
   test("opens clicked tui links through a failure-safe browser launch path", async () => {
@@ -1621,7 +1616,7 @@ describe("AX Code TUI stability guardrails", () => {
 
     expect(history).toContain("createEffect(")
     expect(history).toContain("() => sdk.directory")
-    expect(history).toContain('setStore("history", [])')
+    expect(history).toContain('setStore(storePath("history", []))')
     expect(history).toContain("refreshProjectHistory(directory)")
     expect(history).toContain("appendProjectHistory(entry, directory)")
   })

@@ -49,8 +49,6 @@ const buildVersion = (process.env.AX_CODE_VERSION ?? pkg.version).replace(/^v/, 
 // wrong auto-update channel (Installation.CHANNEL, src/installation/index.ts).
 const buildChannel = process.env.AX_CODE_CHANNEL ?? buildChannelForVersion(buildVersion)
 const appleCodesignIdentity = process.env.AX_CODE_APPLE_CODESIGN_IDENTITY?.trim()
-const solidStoreClientEntry = require.resolve("solid-js/store/dist/store.js")
-const solidWebClientEntry = require.resolve("solid-js/web/dist/web.js")
 
 // Distribution name mirrors the legacy compiled artifacts (ax-code-<os>-<arch>)
 // so the release upload, Homebrew formula, and install scripts keep the same
@@ -228,12 +226,9 @@ const result = await esbuild.build({
       name: "ax-node-overrides",
       setup(build) {
         build.onResolve({ filter: /^#db$/ }, () => ({ path: path.join(dir, "src/storage/db.node.ts") }))
-        // AX Code TUI imports solid-js/dist/solid.js directly. Keep the app's bare
-        // solid-js imports on that exact external module instance; inlining a
-        // second Solid runtime breaks TUI context propagation.
-        build.onResolve({ filter: /^solid-js$/ }, () => ({ path: "solid-js/dist/solid.js", external: true }))
-        build.onResolve({ filter: /^solid-js\/store$/ }, () => ({ path: solidStoreClientEntry }))
-        build.onResolve({ filter: /^solid-js\/web$/ }, () => ({ path: solidWebClientEntry }))
+        // Keep the app and AX Code TUI on the same external client runtime;
+        // inlining a second Solid runtime breaks TUI context propagation.
+        build.onResolve({ filter: /^solid-js$/ }, () => ({ path: "ax-tui/solid/runtime", external: true }))
         build.onResolve({ filter: /^drizzle-orm\/bun-sqlite$/ }, () => ({
           path: require.resolve("drizzle-orm/node-sqlite"),
         }))

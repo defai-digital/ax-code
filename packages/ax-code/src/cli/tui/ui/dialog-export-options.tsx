@@ -2,8 +2,9 @@ import { useLanguage } from "@tui/context/language"
 import { TextareaRenderable, TextAttributes } from "ax-tui"
 import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
-import { createStore } from "solid-js/store"
-import { onMount, onCleanup, Show } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import { createStore } from "solid-js"
+import { onSettled, Show } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
 import { scheduleMicrotaskTask } from "@tui/util/microtask"
 import { focusRenderable } from "@tui/util/renderable-safety"
@@ -60,7 +61,7 @@ export function DialogExportOptions(props: DialogExportOptionsProps) {
       gap={2}
       paddingLeft={1}
       backgroundColor={input.isActive ? theme.backgroundElement : undefined}
-      onMouseUp={() => setStore("active", input.key)}
+      onMouseUp={() => setStore(storePath("active", input.key))}
     >
       <text fg={input.isActive ? theme.primary : theme.textMuted}>{input.checked ? "[x]" : "[ ]"}</text>
       <text fg={input.isActive ? theme.primary : theme.text}>{input.label}</text>
@@ -84,14 +85,14 @@ export function DialogExportOptions(props: DialogExportOptionsProps) {
       ]
       const currentIndex = order.indexOf(store.active)
       const nextIndex = (currentIndex + 1) % order.length
-      setStore("active", order[nextIndex])
+      setStore(storePath("active", order[nextIndex]))
       evt.preventDefault()
     }
     if (evt.name === "space" || evt.name === " ") {
-      if (store.active === "thinking") setStore("thinking", !store.thinking)
-      if (store.active === "toolDetails") setStore("toolDetails", !store.toolDetails)
-      if (store.active === "assistantMetadata") setStore("assistantMetadata", !store.assistantMetadata)
-      if (store.active === "openWithoutSaving") setStore("openWithoutSaving", !store.openWithoutSaving)
+      if (store.active === "thinking") setStore(storePath("thinking", !store.thinking))
+      if (store.active === "toolDetails") setStore(storePath("toolDetails", !store.toolDetails))
+      if (store.active === "assistantMetadata") setStore(storePath("assistantMetadata", !store.assistantMetadata))
+      if (store.active === "openWithoutSaving") setStore(storePath("openWithoutSaving", !store.openWithoutSaving))
       if (store.active !== "filename") evt.preventDefault()
     }
     // The textarea keeps focus while a checkbox row is active, so any remaining
@@ -103,7 +104,7 @@ export function DialogExportOptions(props: DialogExportOptionsProps) {
     }
   })
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(
       () => {
@@ -113,7 +114,7 @@ export function DialogExportOptions(props: DialogExportOptionsProps) {
         name: "export-options-focus",
       },
     )
-    onCleanup(cancel)
+    return cancel
     textarea.gotoLineEnd()
   })
 

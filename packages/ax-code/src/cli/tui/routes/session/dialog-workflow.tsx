@@ -5,13 +5,13 @@ import { useLanguage } from "@tui/context/language"
 // default TUI startup path. It is triggered on demand when the user explicitly
 // opens the workflow view or when desktop requests it.
 
-import { createMemo, createResource, createSignal, onMount } from "solid-js"
+import { createMemo, createSignal, isPending, latest, onSettled } from "solid-js"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { useDialog, type DialogContext } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { useSDK } from "@tui/context/sdk"
 import { isAbortError } from "@/util/abort"
-import { createAbortableResourceFetcher } from "../../util/abortable-resource"
+import { createAbortableAsyncComputation } from "../../util/abortable-resource"
 import {
   workflowArtifactDetailItems,
   workflowArtifactIDFromDetailValue,
@@ -43,47 +43,47 @@ export function DialogWorkflow() {
   const sdk = useSDK()
   const [refreshTick, setRefreshTick] = createSignal(0)
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 
-  const [runs] = createResource(
-    refreshTick,
-    createAbortableResourceFetcher<number, WorkflowDashboardRun[]>(async (_tick, signal, info) => {
-      try {
-        const result = await sdk.client.workflowRun.dashboard({ limit: 30, now: Date.now() }, { signal })
-        if (result.error) {
-          if (signal.aborted || isAbortError(result.error)) return info.value ?? []
-          toast.show({ message: workflowErrorMessage(result.error, "Failed to load workflow runs"), variant: "error" })
-          return info.value ?? []
-        }
-        return normalizeWorkflowDashboardRuns(result.data)
-      } catch (error) {
-        if (signal.aborted || isAbortError(error)) return info.value ?? []
-        toast.show({
-          message: error instanceof Error ? error.message : "Failed to load workflow runs",
-          variant: "error",
-        })
-        return info.value ?? []
+  const fetchRuns = createAbortableAsyncComputation<number, WorkflowDashboardRun[]>(async (_tick, signal, previous) => {
+    try {
+      const result = await sdk.client.workflowRun.dashboard({ limit: 30, now: Date.now() }, { signal })
+      if (result.error) {
+        if (signal.aborted || isAbortError(result.error)) return previous ?? []
+        toast.show({ message: workflowErrorMessage(result.error, "Failed to load workflow runs"), variant: "error" })
+        return previous ?? []
       }
-    }),
-  )
+      return normalizeWorkflowDashboardRuns(result.data)
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) return previous ?? []
+      toast.show({
+        message: error instanceof Error ? error.message : "Failed to load workflow runs",
+        variant: "error",
+      })
+      return previous ?? []
+    }
+  })
+  const runs = createMemo<Awaited<ReturnType<typeof fetchRuns>>>((previous) => fetchRuns(refreshTick(), previous), {
+    loadingValue: undefined,
+  })
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
     const result: DialogSelectOption<string>[] = [
       {
-        title: runs.loading ? "Refreshing workflow runs" : "Refresh workflow runs",
+        title: latest(runs) === undefined || isPending(runs) ? "Refreshing workflow runs" : "Refresh workflow runs",
         value: "workflow.refresh",
         description: uiText("ui.reloadRecentProjectWorkflowRunsFromTheServer"),
         category: "Actions",
-        disabled: runs.loading,
+        disabled: latest(runs) === undefined || isPending(runs),
         onSelect: () => {
           setRefreshTick((tick) => tick + 1)
         },
       },
     ]
 
-    const items = workflowDashboardItems(runs() ?? [])
+    const items = workflowDashboardItems(latest(runs) ?? [])
     return [
       ...result,
       ...items.map((item) => ({
@@ -108,34 +108,37 @@ function DialogWorkflowDetail(props: { runID: string }) {
   const sdk = useSDK()
   const [refreshTick, setRefreshTick] = createSignal(0)
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 
-  const [detail] = createResource(
-    refreshTick,
-    createAbortableResourceFetcher<number, WorkflowRunDetail | undefined>(async (_tick, signal, info) => {
+  const fetchDetail = createAbortableAsyncComputation<number, WorkflowRunDetail | undefined>(
+    async (_tick, signal, previous) => {
       try {
         const result = await sdk.client.workflowRun.get({ runID: props.runID }, { signal })
         if (result.error) {
-          if (signal.aborted || isAbortError(result.error)) return info.value
+          if (signal.aborted || isAbortError(result.error)) return previous
           toast.show({ message: workflowErrorMessage(result.error, "Failed to load workflow run"), variant: "error" })
-          return info.value
+          return previous
         }
         return result.data
       } catch (error) {
-        if (signal.aborted || isAbortError(error)) return info.value
+        if (signal.aborted || isAbortError(error)) return previous
         toast.show({
           message: error instanceof Error ? error.message : "Failed to load workflow run",
           variant: "error",
         })
-        return info.value
+        return previous
       }
-    }),
+    },
+  )
+  const detail = createMemo<Awaited<ReturnType<typeof fetchDetail>>>(
+    (previous) => fetchDetail(refreshTick(), previous),
+    { loadingValue: undefined },
   )
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
-    const current = detail()
+    const current = latest(detail)
     const actions: DialogSelectOption<string>[] = [
       {
         title: uiText("ui.backToWorkflowRuns"),
@@ -147,11 +150,11 @@ function DialogWorkflowDetail(props: { runID: string }) {
         },
       },
       {
-        title: detail.loading ? "Refreshing workflow run" : "Refresh workflow run",
+        title: latest(detail) === undefined || isPending(detail) ? "Refreshing workflow run" : "Refresh workflow run",
         value: "workflow.detail.refresh",
         description: uiText("ui.reloadThisWorkflowRunDetailFromTheServer"),
         category: "Actions",
-        disabled: detail.loading,
+        disabled: latest(detail) === undefined || isPending(detail),
         onSelect: () => {
           setRefreshTick((tick) => tick + 1)
         },
@@ -277,37 +280,40 @@ function DialogWorkflowEvalSummary(props: { runID: string }) {
   const sdk = useSDK()
   const [refreshTick, setRefreshTick] = createSignal(0)
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 
-  const [summary] = createResource(
-    refreshTick,
-    createAbortableResourceFetcher<number, WorkflowEvalSummary | undefined>(async (_tick, signal, info) => {
+  const fetchSummary = createAbortableAsyncComputation<number, WorkflowEvalSummary | undefined>(
+    async (_tick, signal, previous) => {
       try {
         const result = await sdk.client.workflowRun.evalSummary({ runID: props.runID, now: Date.now() }, { signal })
         if (result.error) {
-          if (signal.aborted || isAbortError(result.error)) return info.value
+          if (signal.aborted || isAbortError(result.error)) return previous
           toast.show({
             message: workflowErrorMessage(result.error, "Failed to load workflow eval summary"),
             variant: "error",
           })
-          return info.value
+          return previous
         }
         return result.data
       } catch (error) {
-        if (signal.aborted || isAbortError(error)) return info.value
+        if (signal.aborted || isAbortError(error)) return previous
         toast.show({
           message: error instanceof Error ? error.message : "Failed to load workflow eval summary",
           variant: "error",
         })
-        return info.value
+        return previous
       }
-    }),
+    },
+  )
+  const summary = createMemo<Awaited<ReturnType<typeof fetchSummary>>>(
+    (previous) => fetchSummary(refreshTick(), previous),
+    { loadingValue: undefined },
   )
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
-    const current = summary()
+    const current = latest(summary)
     const actions: DialogSelectOption<string>[] = [
       {
         title: uiText("ui.backToWorkflowRun"),
@@ -319,11 +325,14 @@ function DialogWorkflowEvalSummary(props: { runID: string }) {
         },
       },
       {
-        title: summary.loading ? "Refreshing workflow eval summary" : "Refresh workflow eval summary",
+        title:
+          latest(summary) === undefined || isPending(summary)
+            ? "Refreshing workflow eval summary"
+            : "Refresh workflow eval summary",
         value: "workflow.eval.refresh",
         description: uiText("ui.reloadThisWorkflowRunSEvaluationMetrics"),
         category: "Actions",
-        disabled: summary.loading,
+        disabled: latest(summary) === undefined || isPending(summary),
         onSelect: () => {
           setRefreshTick((tick) => tick + 1)
         },
@@ -357,37 +366,40 @@ function DialogWorkflowArtifact(props: { runID: string; artifactID: string }) {
   const sdk = useSDK()
   const [refreshTick, setRefreshTick] = createSignal(0)
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 
-  const [artifacts] = createResource(
-    refreshTick,
-    createAbortableResourceFetcher<number, WorkflowRunArtifact[]>(async (_tick, signal, info) => {
+  const fetchArtifacts = createAbortableAsyncComputation<number, WorkflowRunArtifact[]>(
+    async (_tick, signal, previous) => {
       try {
         const result = await sdk.client.workflowRun.artifacts({ runID: props.runID, includePayload: true }, { signal })
         if (result.error) {
-          if (signal.aborted || isAbortError(result.error)) return info.value ?? []
+          if (signal.aborted || isAbortError(result.error)) return previous ?? []
           toast.show({
             message: workflowErrorMessage(result.error, "Failed to load workflow artifact"),
             variant: "error",
           })
-          return info.value ?? []
+          return previous ?? []
         }
         return normalizeWorkflowRunArtifacts(result.data)
       } catch (error) {
-        if (signal.aborted || isAbortError(error)) return info.value ?? []
+        if (signal.aborted || isAbortError(error)) return previous ?? []
         toast.show({
           message: error instanceof Error ? error.message : "Failed to load workflow artifact",
           variant: "error",
         })
-        return info.value ?? []
+        return previous ?? []
       }
-    }),
+    },
+  )
+  const artifacts = createMemo<Awaited<ReturnType<typeof fetchArtifacts>>>(
+    (previous) => fetchArtifacts(refreshTick(), previous),
+    { loadingValue: undefined },
   )
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
-    const artifact = artifacts()?.find((item) => item.id === props.artifactID)
+    const artifact = latest(artifacts)?.find((item) => item.id === props.artifactID)
     const actions: DialogSelectOption<string>[] = [
       {
         title: uiText("ui.backToWorkflowRun"),
@@ -399,11 +411,14 @@ function DialogWorkflowArtifact(props: { runID: string; artifactID: string }) {
         },
       },
       {
-        title: artifacts.loading ? "Refreshing workflow artifact" : "Refresh workflow artifact",
+        title:
+          latest(artifacts) === undefined || isPending(artifacts)
+            ? "Refreshing workflow artifact"
+            : "Refresh workflow artifact",
         value: "workflow.artifact.refresh",
         description: uiText("ui.reloadThisWorkflowArtifactWithItsDetailedPayload"),
         category: "Actions",
-        disabled: artifacts.loading,
+        disabled: latest(artifacts) === undefined || isPending(artifacts),
         onSelect: () => {
           setRefreshTick((tick) => tick + 1)
         },

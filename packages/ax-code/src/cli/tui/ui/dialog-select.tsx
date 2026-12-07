@@ -9,21 +9,21 @@ import {
   type BoxRenderable,
 } from "ax-tui"
 import { tint, useTheme } from "@tui/context/theme"
+import { storePath } from "@solidjs/signals"
+import type { JSX } from "ax-tui/solid"
 import {
-  batch,
   createEffect,
   createMemo,
   createSignal,
+  flush,
   For,
   Show,
-  type JSX,
   type Accessor,
   getOwner,
-  on,
   onCleanup,
   untrack,
 } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import { useKeyboard, useRenderer, useTerminalDimensions, VirtualList } from "ax-tui/solid"
 import { isDeepEqual } from "remeda"
 import { useDialog, type DialogContext } from "@tui/ui/dialog"
@@ -144,26 +144,36 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     dialogSelectHasCurrentValue(props.current) ? flat().findIndex((opt) => isDeepEqual(opt.value, props.current)) : -1,
   )
   createEffect(
-    on(currentIndex, (index) => {
-      if (index >= 0) setStore("selected", index)
-    }),
+    currentIndex,
+    (index) => {
+      if (index >= 0) setStore(storePath("selected", index))
+    },
+    { defer: true },
   )
 
   // When the filter changes due to how TUI works, the mousemove might still be triggered
   // via a synthetic event as the layout moves underneath the cursor. This is a workaround to make sure the input mode remains keyboard
   // that the mouseover event doesn't trigger when filtering.
-  createEffect(() => {
-    grouped()
-    setStore("input", "keyboard")
-  })
+  createEffect(
+    grouped,
+    () => {
+      setStore(storePath("input", "keyboard"))
+    },
+    { defer: true },
+  )
 
-  createEffect(() => {
-    const next = dialogSelectClampIndex(store.selected, flat().length)
-    const option = flat()[next]
-    const enabledIndex = option?.disabled === true ? flat().findIndex((candidate) => candidate.disabled !== true) : next
-    const clamped = enabledIndex >= 0 ? enabledIndex : next
-    if (clamped !== store.selected) setStore("selected", clamped)
-  })
+  createEffect(
+    () => ({ selected: store.selected, options: flat() }),
+    ({ selected, options }) => {
+      const next = dialogSelectClampIndex(selected, options.length)
+      const option = options[next]
+      const enabledIndex =
+        option?.disabled === true ? options.findIndex((candidate) => candidate.disabled !== true) : next
+      const clamped = enabledIndex >= 0 ? enabledIndex : next
+      if (clamped !== selected) setStore(storePath("selected", clamped))
+    },
+    { defer: true },
+  )
 
   const rows = createMemo(() => dialogSelectRows(grouped()))
   const rowOwner = getOwner()
@@ -229,7 +239,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const selected = createMemo(() => dialogSelectActionOption(flat(), store.selected))
 
   createEffect(
-    on([() => store.filter, currentIndex], ([filter, index]) => {
+    () => [store.filter, currentIndex()],
+    ([filter, index]) => {
       const cancel = scheduleMicrotaskTask(
         () => {
           if (filter.length > 0) {
@@ -243,8 +254,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           name: "dialog-select-current-option",
         },
       )
-      onCleanup(cancel)
-    }),
+      return cancel
+    },
   )
 
   function move(direction: number) {
@@ -283,7 +294,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   // Pointer targets are already visible. Scrolling them moves virtual rows
   // under the pointer and feeds synthetic hover events back into selection.
   function highlight(next: number): void {
-    setStore("selected", next)
+    setStore(storePath("selected", next))
+    flush()
     const option = selected()
     if (option) props.onMove?.(option)
   }
@@ -401,7 +413,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   const keybind = useKeybind()
   useKeyboard((evt) => {
-    setStore("input", "keyboard")
+    setStore(storePath("input", "keyboard"))
 
     if (evt.name === "up" || (evt.ctrl && evt.name === "p")) {
       armConfirm()
@@ -499,7 +511,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
         flexDirection="row"
         onMouseMove={() => {
           armConfirm()
-          setStore("input", "mouse")
+          setStore(storePath("input", "mouse"))
         }}
         onMouseUp={() => {
           if (option.disabled) return
@@ -576,10 +588,9 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             keyBindings={[{ name: "return", action: "submit" }]}
             onInput={(e: string) => {
               armConfirm()
-              batch(() => {
-                setStore("filter", e)
-                props.onFilter?.(e)
-              })
+              setStore(storePath("filter", e))
+              flush()
+              props.onFilter?.(e)
             }}
             focusedBackgroundColor={theme.backgroundElement}
             cursorColor={theme.primary}

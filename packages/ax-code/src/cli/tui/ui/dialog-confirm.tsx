@@ -2,8 +2,8 @@ import { useLanguage } from "@tui/context/language"
 import { TextAttributes } from "ax-tui"
 import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
-import { createStore } from "solid-js/store"
-import { For } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import { createStore, flush, For } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
 import { useToast } from "./toast"
 import { Log } from "@/util/log"
@@ -64,7 +64,8 @@ export function DialogConfirm(props: DialogConfirmProps) {
     }
 
     if (evt.name === "left" || evt.name === "right") {
-      setStore("active", store.active === "confirm" ? "cancel" : "confirm")
+      setStore(storePath("active", store.active === "confirm" ? "cancel" : "confirm"))
+      flush()
     }
   })
   return (
@@ -87,8 +88,8 @@ export function DialogConfirm(props: DialogConfirmProps) {
               paddingLeft={1}
               paddingRight={1}
               backgroundColor={key === store.active ? theme.primary : theme.backgroundElement}
-              onMouseOver={() => setStore("active", key)}
-              onMouseDown={() => setStore("active", key)}
+              onMouseOver={() => setStore(storePath("active", key))}
+              onMouseDown={() => setStore(storePath("active", key))}
               onMouseUp={() => {
                 if (key === "confirm") {
                   runDialogConfirmAction(() => props.onConfirm?.(), t("error.confirm", { title: props.title }))

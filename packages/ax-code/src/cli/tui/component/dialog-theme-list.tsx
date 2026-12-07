@@ -2,7 +2,7 @@ import { useLanguage } from "@tui/context/language"
 import { DialogSelect, type DialogSelectRef } from "../ui/dialog-select"
 import { useTheme } from "../context/theme"
 import { useDialog } from "../ui/dialog"
-import { createMemo, onCleanup, onMount } from "solid-js"
+import { createMemo, onCleanup, onSettled } from "solid-js"
 
 export function DialogThemeList() {
   const { t } = useLanguage()
@@ -20,7 +20,7 @@ export function DialogThemeList() {
   let ref: DialogSelectRef<string>
   const initial = theme.selected
 
-  onMount(() => {
+  onSettled(() => {
     void theme.ensureCustomThemesLoaded()
   })
 

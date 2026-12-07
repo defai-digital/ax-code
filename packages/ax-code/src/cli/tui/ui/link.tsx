@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
 import type { MouseEvent, RGBA } from "ax-tui"
 import { useRenderer } from "ax-tui/solid"
 import open from "open"

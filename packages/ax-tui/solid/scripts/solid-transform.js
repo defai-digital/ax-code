@@ -1,7 +1,7 @@
 import { transformAsync } from "@babel/core";
 import ts from "@babel/preset-typescript";
 import moduleResolver from "babel-plugin-module-resolver";
-import solid from "babel-preset-solid";
+import solid from "@solidjs/babel-plugin";
 const nodeModulesPattern = /[/\\]node_modules[/\\]/;
 const tsPattern = /\.[cm]?tsx?$/;
 const jsxPattern = /\.[cm]?[jt]sx$/;
@@ -17,9 +17,7 @@ function isNodeModulesPath(path) {
 function resolveNodeSolidRuntimeImport(specifier) {
   switch (specifier) {
     case "solid-js":
-      return "solid-js/dist/solid.js";
-    case "solid-js/store":
-      return "solid-js/store/dist/store.js";
+      return "@defai-digital/ax-tui/solid/runtime";
     default:
       return null;
   }
@@ -38,7 +36,7 @@ async function transformSolidSource(code, options) {
   ] : [];
   const presets = [];
   if (jsxPattern.test(filename)) {
-    presets.push([
+    plugins.push([
       solid,
       {
         moduleName: options.moduleName ?? "@defai-digital/ax-tui/solid",

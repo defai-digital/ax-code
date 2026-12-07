@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { useSync } from "@tui/context/sync"
 import { type DialogContext, useDialog } from "../../ui/dialog"
@@ -19,7 +19,7 @@ export function DialogBranch(props: {
   const sync = useSync()
   const go = (sessionID: string) => (props.onContinue ?? props.onSelect)(sessionID)
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

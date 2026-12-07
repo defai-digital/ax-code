@@ -1,7 +1,7 @@
 import { createAxCodeClient, type Event } from "@ax-code/sdk/v2"
 import { createSimpleContext } from "./helper"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
-import { batch, createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onSettled } from "solid-js"
 import { runResilientStream, type StreamConnectionStatus } from "../util/resilient-stream"
 import { NotificationEvent } from "@/notification/events"
 import type { z } from "zod"
@@ -103,15 +103,13 @@ export const { use: useSDK, provider: SDKProvider } = createSimpleContext({
       // poison the queue or leave the TUI permanently out of sync. The
       // try/catch is per event so one throwing listener doesn't silently skip
       // the rest of the batch.
-      batch(() => {
-        for (const event of events) {
-          try {
-            emitter.emit(event.type, event)
-          } catch (error) {
-            log.warn("event emission failed", { error: toErrorMessage(error), type: event.type })
-          }
+      for (const event of events) {
+        try {
+          emitter.emit(event.type, event)
+        } catch (error) {
+          log.warn("event emission failed", { error: toErrorMessage(error), type: event.type })
         }
-      })
+      }
     }
 
     const handleEvent = (event: TuiRuntimeEvent) => {
@@ -201,7 +199,7 @@ export const { use: useSDK, provider: SDKProvider } = createSimpleContext({
       })
     }
 
-    onMount(() => {
+    onSettled(() => {
       if (props.events) {
         const unsub = props.events.on(handleEvent)
         const unsubStatus = props.events.onStatus?.((status) => {
@@ -209,10 +207,10 @@ export const { use: useSDK, provider: SDKProvider } = createSimpleContext({
           setSseConnected(status.connected)
         })
         if (!props.events.onStatus) setSseConnected(true)
-        onCleanup(() => {
+        return () => {
           runTuiCleanup(unsub, { name: "sdk-external-event-unsubscribe" })
           if (unsubStatus) runTuiCleanup(unsubStatus, { name: "sdk-external-status-unsubscribe" })
-        })
+        }
       } else {
         startSSE()
       }

@@ -6,14 +6,14 @@ import { useContextMenu } from "../../ui/context-menu"
 import { createSessionPromptDraftLifecycle, promptDraftKey } from "./session-drafts"
 import { useContentDimensions } from "@tui/context/content-dimensions"
 import { BoxRenderable, TextareaRenderable, MouseEvent, KeyEvent } from "ax-tui"
+import { storePath } from "@solidjs/signals"
 import {
   children,
   createEffect,
   createMemo,
-  onMount,
+  onSettled,
   createSignal,
   onCleanup,
-  on,
   Show,
   Switch,
   Match,
@@ -29,7 +29,7 @@ import { Card } from "@tui/ui/primitives/card"
 import { useSDK } from "@tui/context/sdk"
 import { useRoute } from "@tui/context/route"
 import { useSync } from "@tui/context/sync"
-import { createStore, produce, unwrap } from "solid-js/store"
+import { createStore, snapshot } from "solid-js"
 import { useKeybind } from "@tui/context/keybind"
 import { usePromptHistory, type PromptInfo } from "./history"
 import { usePromptStash } from "./stash"
@@ -196,43 +196,49 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
   // first stdout line under the prompt. The interval helper already guards
   // against overlapping runs; failures/hangs resolve to undefined (no line).
   const [statusLine, setStatusLine] = createSignal<string | undefined>()
-  createEffect(() => {
-    const config = tuiConfig.status_line
-    const command = config?.command?.trim()
-    if (!command) {
-      setStatusLine(undefined)
-      return
-    }
-    const intervalMs = Math.max(500, config?.interval_ms ?? 3000)
-    let stale = false
-    const run = async () => {
-      const model = local.model.current()
-      const cwd = sdk.directory ?? process.cwd()
-      const text = await runStatusLineCommand(
-        command,
-        {
-          model: model ? `${model.providerID}/${model.modelID}` : undefined,
-          agent: local.agent.current().name,
-          cwd,
-          sessionID: props.sessionID,
-          version: Installation.VERSION,
-        },
-        { cwd },
-      )
-      // Cleanup (unmount, or an effect re-run on model/agent/session switch)
-      // cancels the interval but cannot stop an in-flight command — drop its
-      // late result so a snapshot for the old session never overwrites the
-      // current one.
-      if (stale) return
-      setStatusLine(text)
-    }
-    void run()
-    const cancel = scheduleTuiInterval(run, { name: "prompt-status-line", delayMs: intervalMs, unref: true })
-    onCleanup(() => {
-      stale = true
-      cancel()
-    })
-  })
+  createEffect(
+    () => ({
+      config: tuiConfig.status_line,
+      model: local.model.current(),
+      agent: local.agent.current().name,
+      cwd: sdk.directory ?? process.cwd(),
+      sessionID: props.sessionID,
+    }),
+    ({ config, model, agent, cwd, sessionID }) => {
+      const command = config?.command?.trim()
+      if (!command) {
+        setStatusLine(undefined)
+        return
+      }
+      const intervalMs = Math.max(500, config?.interval_ms ?? 3000)
+      let stale = false
+      const run = async () => {
+        const text = await runStatusLineCommand(
+          command,
+          {
+            model: model ? `${model.providerID}/${model.modelID}` : undefined,
+            agent,
+            cwd,
+            sessionID,
+            version: Installation.VERSION,
+          },
+          { cwd },
+        )
+        // Cleanup (unmount, or an effect re-run on model/agent/session switch)
+        // cancels the interval but cannot stop an in-flight command — drop its
+        // late result so a snapshot for the old session never overwrites the
+        // current one.
+        if (stale) return
+        setStatusLine(text)
+      }
+      void run()
+      const cancel = scheduleTuiInterval(run, { name: "prompt-status-line", delayMs: intervalMs, unref: true })
+      return () => {
+        stale = true
+        cancel()
+      }
+    },
+  )
   const pendingCancelHint = createMemo(() => {
     const hints = new Set<string>()
     const sessionInterrupt = keybind.print("session_interrupt")
@@ -293,7 +299,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     const raw = input.plainText
     const value = sanitizePromptInput(raw)
     if (value !== raw) input.setText(value)
-    setStore("prompt", "input", value)
+    setStore(storePath("prompt", "input", value))
     if (options.autocomplete === false) autocomplete?.hide()
     else autocomplete?.onInput(value)
     syncExtmarksWithPromptParts()
@@ -321,11 +327,13 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     input.clear()
     input.extmarks.clear()
     orphanedExtmarkParts.clear()
-    setStore("prompt", {
-      input: "",
-      parts: [],
-    })
-    setStore("extmarkToPartIndex", new Map())
+    setStore(
+      storePath("prompt", {
+        input: "",
+        parts: [],
+      }),
+    )
+    setStore(storePath("extmarkToPartIndex", new Map()))
     lastDraftEscapeAt = undefined
   }
 
@@ -488,11 +496,12 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
   })
   onCleanup(() => unsubPromptAppend())
 
-  createEffect(() => {
-    syncInputCursorColor()
-  })
+  createEffect(
+    () => ({ blocked: inputBlocked(), background: theme.backgroundElement, text: theme.text }),
+    () => syncInputCursorColor(),
+  )
 
-  onMount(() => {
+  onSettled(() => {
     if (props.statusTick) return
     const cancel = scheduleTuiInterval(
       () => {
@@ -505,7 +514,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
         unref: true,
       },
     )
-    onCleanup(cancel)
+    return cancel
   })
 
   const lastUserMessage = createMemo(() => {
@@ -531,13 +540,11 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
   })
 
   createEffect(
-    on(
-      () => props.sessionID,
-      (sessionID) => {
-        if (sessionID) setDraftSessionID(undefined)
-      },
-      { defer: true },
-    ),
+    () => props.sessionID,
+    (sessionID) => {
+      if (sessionID) setDraftSessionID(undefined)
+    },
+    { defer: true },
   )
 
   const submitController = createPromptSubmitController({
@@ -640,14 +647,12 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     }
   })
   createEffect(
-    on(
-      () => props.sessionID,
-      () => {
-        setStore("placeholder", Math.floor(Math.random() * PLACEHOLDERS.length))
-        setExpandedPastes(new Set<number>())
-      },
-      { defer: true },
-    ),
+    () => props.sessionID,
+    () => {
+      setStore(storePath("placeholder", Math.floor(Math.random() * PLACEHOLDERS.length)))
+      setExpandedPastes(new Set<number>())
+    },
+    { defer: true },
   )
 
   const pasteViews = createMemo(() => summarizedPasteViews(store.prompt.parts))
@@ -658,8 +663,8 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     return views.every((view) => expanded.has(view.partIndex))
   })
 
-  createEffect(() => {
-    const valid = new Set<number>(pasteViews().map((view) => view.partIndex))
+  createEffect(pasteViews, (views) => {
+    const valid = new Set<number>(views.map((view) => view.partIndex))
     setExpandedPastes((current) => {
       const next = new Set<number>([...current].filter((partIndex) => valid.has(partIndex)))
       return next.size === current.size ? current : next
@@ -696,7 +701,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
   // dequeued with its enqueue-time model) must not overwrite a pick the user
   // already made for this session.
   //
-  // Use `on()` so only sessionID, lastUserMessage, model-store readiness, and
+  // Track only sessionID, lastUserMessage, model-store readiness, and
   // the available primary-agent names trigger re-runs — reads of the current
   // agent inside don't add dependencies, otherwise a manual Tab-switch would
   // re-fire the effect and revert the user's choice. Waiting for readiness
@@ -711,37 +716,35 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
       .join("\u0000"),
   )
   createEffect(
-    on(
-      [() => props.sessionID, lastUserMessage, () => local.model.ready, primaryAgentNames],
-      ([sessionID, msg, modelReady]) => {
-        if (!modelReady) return
-        const sessionChanged = sessionID !== syncedSessionID
-        if (sessionChanged) {
-          syncedSessionID = sessionID
-          if (!sessionID || !msg) return
-        }
+    () => [props.sessionID, lastUserMessage(), local.model.ready, primaryAgentNames()],
+    ([sessionID, msg, modelReady]) => {
+      if (!modelReady) return
+      const sessionChanged = sessionID !== syncedSessionID
+      if (sessionChanged) {
+        syncedSessionID = sessionID
+        if (!sessionID || !msg) return
+      }
 
-        if (!sessionID || !msg?.agent) return
+      if (!sessionID || !msg?.agent) return
 
-        // Only adopt primary-tier agents — subagent results shouldn't change the picker.
-        const isPrimaryAgent = local.agent.list().some((x) => x.name === msg.agent)
-        if (isPrimaryAgent) {
-          if (msg.model && shouldAdoptMessageModelFromHistory(local.model.session.has(sessionID))) {
-            local.model.session.set(sessionID, msg.model, msg.agent)
-          }
-          const shouldSyncAgent = sessionChanged || msg.agent !== local.agent.current().name
-          if (!shouldSyncAgent) return
-          local.agent.set(msg.agent)
-          // A variant belongs to the model it was chosen for; only carry it
-          // over when the chip now shows that same model. A message without
-          // a variant must not clear the stored one — it only means the
-          // message predates the variant choice.
-          const current = local.model.current()
-          if (msg.model && msg.variant !== undefined && current && providerModelEquals(current, msg.model))
-            local.model.variant.set(msg.variant)
+      // Only adopt primary-tier agents — subagent results shouldn't change the picker.
+      const isPrimaryAgent = local.agent.list().some((x) => x.name === msg.agent)
+      if (isPrimaryAgent) {
+        if (msg.model && shouldAdoptMessageModelFromHistory(local.model.session.has(sessionID))) {
+          local.model.session.set(sessionID, msg.model, msg.agent)
         }
-      },
-    ),
+        const shouldSyncAgent = sessionChanged || msg.agent !== local.agent.current().name
+        if (!shouldSyncAgent) return
+        local.agent.set(msg.agent)
+        // A variant belongs to the model it was chosen for; only carry it
+        // over when the chip now shows that same model. A message without
+        // a variant must not clear the stored one — it only means the
+        // message predates the variant choice.
+        const current = local.model.current()
+        if (msg.model && msg.variant !== undefined && current && providerModelEquals(current, msg.model))
+          local.model.variant.set(msg.variant)
+      }
+    },
   )
 
   const paste = createPromptPaste({
@@ -789,7 +792,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     },
     set(prompt) {
       input.setText(prompt.input)
-      setStore("prompt", prompt)
+      setStore(storePath("prompt", prompt))
       restoreExtmarksFromParts(prompt.parts)
       input.gotoBufferEnd()
     },
@@ -797,11 +800,13 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
       input.clear()
       input.extmarks.clear()
       orphanedExtmarkParts.clear()
-      setStore("prompt", {
-        input: "",
-        parts: [],
-      })
-      setStore("extmarkToPartIndex", new Map())
+      setStore(
+        storePath("prompt", {
+          input: "",
+          parts: [],
+        }),
+      )
+      setStore(storePath("extmarkToPartIndex", new Map()))
       setExpandedPastes(new Set<number>())
     },
     submit() {
@@ -809,15 +814,18 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     },
   }
 
-  createEffect(() => {
-    if (props.visible !== false && !props.disabled) focusRenderable(input, { name: "prompt-visible-focus" })
-    if (props.visible === false || props.disabled) blurRenderable(input, { name: "prompt-hidden-blur" })
-  })
+  createEffect(
+    () => ({ visible: props.visible, disabled: props.disabled }),
+    ({ visible, disabled }) => {
+      if (visible !== false && !disabled) focusRenderable(input, { name: "prompt-visible-focus" })
+      if (visible === false || disabled) blurRenderable(input, { name: "prompt-hidden-blur" })
+    },
+  )
 
   function restoreExtmarksFromParts(parts: PromptInfo["parts"]) {
     input.extmarks.clear()
     orphanedExtmarkParts.clear()
-    setStore("extmarkToPartIndex", new Map())
+    setStore(storePath("extmarkToPartIndex", new Map()))
 
     parts.forEach((part, partIndex) => {
       const view = promptPartExtmarkView(part, { fileStyleId, pasteStyleId, agentStyleId })
@@ -830,11 +838,13 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
           styleId: view.styleId,
           typeId: promptPartTypeId,
         })
-        setStore("extmarkToPartIndex", (map: Map<number, number>) => {
-          const newMap = new Map(map)
-          newMap.set(extmarkId, partIndex)
-          return newMap
-        })
+        setStore(
+          storePath("extmarkToPartIndex", (map: Map<number, number>) => {
+            const newMap = new Map(map)
+            newMap.set(extmarkId, partIndex)
+            return newMap
+          }),
+        )
       }
     })
   }
@@ -848,49 +858,47 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
 
   function syncExtmarksWithPromptParts() {
     const allExtmarks = input.extmarks.getAllForTypeId(promptPartTypeId)
-    setStore(
-      produce((draft) => {
-        const newMap = new Map<number, number>()
-        const newParts: typeof draft.prompt.parts = []
+    setStore((draft) => {
+      const newMap = new Map<number, number>()
+      const newParts: typeof draft.prompt.parts = []
 
-        for (const extmark of allExtmarks) {
-          const partIndex = draft.extmarkToPartIndex.get(extmark.id)
-          if (partIndex !== undefined) {
-            const part = draft.prompt.parts[partIndex]
-            if (part) {
-              setPromptPartSourceRange(part, extmark.start, extmark.end)
-              newMap.set(extmark.id, newParts.length)
-              newParts.push(part)
-            }
-            continue
-          }
-          // An unmapped extmark id we orphaned earlier means undo removed it
-          // and redo brought it back — re-link the stashed part.
-          const orphan = orphanedExtmarkParts.get(extmark.id)
-          if (orphan) {
-            orphanedExtmarkParts.delete(extmark.id)
-            setPromptPartSourceRange(orphan, extmark.start, extmark.end)
-            newMap.set(extmark.id, newParts.length)
-            newParts.push(orphan)
-          }
-        }
-
-        for (const [extmarkId, partIndex] of draft.extmarkToPartIndex) {
-          if (newMap.has(extmarkId)) continue
+      for (const extmark of allExtmarks) {
+        const partIndex = draft.extmarkToPartIndex.get(extmark.id)
+        if (partIndex !== undefined) {
           const part = draft.prompt.parts[partIndex]
-          if (!part) continue
-          orphanedExtmarkParts.set(extmarkId, unwrap(part))
+          if (part) {
+            setPromptPartSourceRange(part, extmark.start, extmark.end)
+            newMap.set(extmark.id, newParts.length)
+            newParts.push(part)
+          }
+          continue
         }
-        while (orphanedExtmarkParts.size > MAX_ORPHANED_PROMPT_PARTS) {
-          const oldest = orphanedExtmarkParts.keys().next().value
-          if (oldest === undefined) break
-          orphanedExtmarkParts.delete(oldest)
+        // An unmapped extmark id we orphaned earlier means undo removed it
+        // and redo brought it back — re-link the stashed part.
+        const orphan = orphanedExtmarkParts.get(extmark.id)
+        if (orphan) {
+          orphanedExtmarkParts.delete(extmark.id)
+          setPromptPartSourceRange(orphan, extmark.start, extmark.end)
+          newMap.set(extmark.id, newParts.length)
+          newParts.push(orphan)
         }
+      }
 
-        draft.extmarkToPartIndex = newMap
-        draft.prompt.parts = newParts
-      }),
-    )
+      for (const [extmarkId, partIndex] of draft.extmarkToPartIndex) {
+        if (newMap.has(extmarkId)) continue
+        const part = draft.prompt.parts[partIndex]
+        if (!part) continue
+        orphanedExtmarkParts.set(extmarkId, snapshot(part))
+      }
+      while (orphanedExtmarkParts.size > MAX_ORPHANED_PROMPT_PARTS) {
+        const oldest = orphanedExtmarkParts.keys().next().value
+        if (oldest === undefined) break
+        orphanedExtmarkParts.delete(oldest)
+      }
+
+      draft.extmarkToPartIndex = newMap
+      draft.prompt.parts = newParts
+    })
   }
 
   command.register(() =>
@@ -924,7 +932,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
     drafts: usePromptRef().drafts,
     key: props.draftKey,
     read: () => ({
-      prompt: unwrap(store.prompt),
+      prompt: snapshot(store.prompt),
       mode: store.mode,
       cursor: isRenderableAlive(input) ? input.cursorOffset : 0,
       expandedPastes: [...expandedPastes()],
@@ -934,8 +942,8 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
       // completed, then recreate native marks from their saved source ranges.
       suppressAutocompleteForNextContentChange()
       input.setText(draft.prompt.input)
-      setStore("prompt", draft.prompt)
-      setStore("mode", draft.mode)
+      setStore(storePath("prompt", draft.prompt))
+      setStore(storePath("mode", draft.mode))
       restoreExtmarksFromParts(draft.prompt.parts)
       setExpandedPastes(new Set(draft.expandedPastes))
       input.cursorOffset = Math.min(draft.cursor, endDisplayOffset(draft.prompt.input))
@@ -1132,15 +1140,19 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
         anchor={() => anchor}
         input={() => input}
         setPrompt={(cb) => {
-          setStore("prompt", produce(cb))
+          setStore(($store) => {
+            cb($store.prompt)
+          })
         }}
         clearPrompt={clearPromptDraft}
         setExtmark={(partIndex, extmarkId) => {
-          setStore("extmarkToPartIndex", (map: Map<number, number>) => {
-            const newMap = new Map(map)
-            newMap.set(extmarkId, partIndex)
-            return newMap
-          })
+          setStore(
+            storePath("extmarkToPartIndex", (map: Map<number, number>) => {
+              const newMap = new Map(map)
+              newMap.set(extmarkId, partIndex)
+              return newMap
+            }),
+          )
         }}
         value={store.prompt.input}
         fileStyleId={fileStyleId}
@@ -1286,14 +1298,14 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
                   }
                 }
                 if (e.name === "!" && input.visualCursor.offset === 0) {
-                  setStore("placeholder", Math.floor(Math.random() * SHELL_PLACEHOLDERS.length))
-                  setStore("mode", "shell")
+                  setStore(storePath("placeholder", Math.floor(Math.random() * SHELL_PLACEHOLDERS.length)))
+                  setStore(storePath("mode", "shell"))
                   e.preventDefault()
                   return
                 }
                 if (store.mode === "shell") {
                   if ((e.name === "backspace" && input.visualCursor.offset === 0) || e.name === "escape") {
-                    setStore("mode", "normal")
+                    setStore(storePath("mode", "normal"))
                     e.preventDefault()
                     return
                   }
@@ -1360,8 +1372,8 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
 
                     if (item) {
                       input.setText(item.input)
-                      setStore("prompt", item)
-                      setStore("mode", item.mode ?? "normal")
+                      setStore(storePath("prompt", item))
+                      setStore(storePath("mode", item.mode ?? "normal"))
                       restoreExtmarksFromParts(item.parts)
                       e.preventDefault()
                       if (direction === -1) input.cursorOffset = 0
@@ -1384,6 +1396,9 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
                 draftLifecycle.restore()
                 props.ref?.(ref)
                 syncInputCursorColor()
+                if (props.visible !== false && !props.disabled) {
+                  focusRenderable(input, { name: "prompt-ref-initial-focus" })
+                }
               }}
               onMouseDown={(r: MouseEvent) => {
                 focusRenderable(r.target, { name: "prompt-mouse-target-focus" })
@@ -1638,7 +1653,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
                         return r.message.length > 120
                       })
                       const [seconds, setSeconds] = createSignal(0)
-                      onMount(() => {
+                      onSettled(() => {
                         const cancel = scheduleTuiInterval(
                           () => {
                             const next = retry()?.next
@@ -1651,7 +1666,7 @@ function SessionPrompt(props: PromptProps & { draftKey: string }) {
                           },
                         )
 
-                        onCleanup(cancel)
+                        return cancel
                       })
                       const handleMessageClick = () => {
                         const r = retry()

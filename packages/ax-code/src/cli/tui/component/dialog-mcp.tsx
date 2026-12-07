@@ -1,4 +1,5 @@
 import { useLanguage } from "@tui/context/language"
+import { storePath } from "@solidjs/signals"
 import { createMemo, createSignal } from "solid-js"
 import { useLocal } from "@tui/context/local"
 import { useSync } from "@tui/context/sync"
@@ -80,7 +81,7 @@ export function DialogMcp() {
           // Refresh MCP status from server
           const status = await sdk.client.mcp.status()
           if (status.data) {
-            sync.set("mcp", normalizeMcpStatusState(status.data) as (typeof sync.data)["mcp"])
+            sync.set(storePath("mcp", normalizeMcpStatusState(status.data) as (typeof sync.data)["mcp"]))
           } else {
             log.warn("failed to refresh MCP status: no data returned")
           }

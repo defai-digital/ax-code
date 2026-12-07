@@ -138,19 +138,26 @@ describe("fork pre-filled prompt on session navigation", () => {
 })
 
 describe("streaming tool-output fold stability", () => {
-  test("display-part wrappers are identity-cached so expanded rows survive streamed updates", async () => {
+  test("display-part rows use stable keys while receiving fresh store values", async () => {
     const transcript = await fs.readFile(path.join(TUI_ROOT, "routes/session/transcript.tsx"), "utf8")
 
-    // A bare createMemo(() => coalesceParts(...)) fabricates new wrappers
-    // each run; <For> keys by identity, so every streamed part recreated all
-    // rows and reset their per-row expanded signals.
-    expect(transcript).not.toMatch(/createMemo\(\(\) => coalesceParts\(props\.parts\)\)/)
-    expect(transcript).toContain("displayPartCache")
-    expect(transcript).toContain("function sameDisplayPart(")
-    // Cache keys distinguish singles (part.id) from coalesced runs (first
-    // callID) so the two kinds cannot collide.
+    // Solid 2 replaces store proxies when an array is replaced. Reusing the
+    // old wrapper freezes streamed text; recreating the row resets its state.
+    expect(transcript).toContain("createMemo(() => coalesceParts(props.parts))")
+    expect(transcript).toContain("<For each={displayParts()} keyed={displayPartKey}>")
+    expect(transcript).not.toContain("displayPartCache")
+    // Keys distinguish singles (part.id) from coalesced runs (first callID)
+    // so the two kinds cannot collide.
     expect(transcript).toContain("`single:${entry.part.id}`")
     expect(transcript).toContain("`coalesced:${entry.key}`")
+  })
+})
+
+describe("session content sizing", () => {
+  test("the route and transcript column use the app's allocated content height", async () => {
+    const session = await fs.readFile(path.join(TUI_ROOT, "routes/session/index.tsx"), "utf8")
+
+    expect(session.match(/height=\{dimensions\(\)\.height\}/g)).toHaveLength(2)
   })
 })
 

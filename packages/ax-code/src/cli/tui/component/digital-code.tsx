@@ -1,6 +1,6 @@
 import { textSceneRows, textSceneBackground, isTextSceneStyle, type SceneRun } from "./text-scene-view-model"
 import { foliageCells, isFoliageVariant, type OverlayStyle } from "./foliage-view-model"
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, createSignal, onCleanup, onSettled } from "solid-js"
 import { RGBA, TextAttributes, resolveRenderLib } from "ax-tui"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "ax-tui/solid"
 import { scheduleTuiInterval, scheduleTuiTimeout } from "@tui/util/timer"
@@ -23,9 +23,9 @@ import {
 
 function useHiddenTerminalCursor() {
   const renderer = useRenderer()
-  onMount(() => {
+  onSettled(() => {
     const unbind = bindHiddenTerminalCursor(renderer)
-    onCleanup(unbind)
+    return unbind
   })
 }
 
@@ -276,9 +276,9 @@ export function DigitalCode(props: {
 
   // Shutdown input must run before already registered global shortcuts, not
   // merely before focused renderables. Paste has a separate dispatch channel.
-  onMount(() => {
+  onSettled(() => {
     if (!props.captureInput) return
-    onCleanup(captureTuiInput(renderer.keyInput, () => finish("skip")))
+    return captureTuiInput(renderer.keyInput, () => finish("skip"))
   })
 
   // Opening playback preserves ordinary input and yields to selection.

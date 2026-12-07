@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest"
-import { createStore } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { flush, createStore } from "solid-js"
 import {
   dispatchStoreBackedSyncEvent,
   setHeapPressureSourceForTests,
@@ -61,6 +62,11 @@ function createTestStore() {
   })
 }
 
+function dispatchAndFlush<T>(value: T): T {
+  flush()
+  return value
+}
+
 describe("tui sync store event", () => {
   test("live insertion and byte-budget enforcement honor the admitted session limit", () => {
     const [store, setStore] = createTestStore()
@@ -68,24 +74,29 @@ describe("tui sync store event", () => {
       id: `msg_${String(i).padStart(4, "0")}`,
       sessionID: "ses_1",
     }))
-    setStore("session", [{ id: "ses_1" }])
-    setStore("message", "ses_1", messages.slice(0, 250))
-    dispatchStoreBackedSyncEvent<Session, Todo, Diff, Status, Message, Part, typeof store>({
-      event: { type: "message.updated", properties: { info: messages[250] } },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => {},
-      replyPermission: () => {},
-      replyQuestion: () => {},
-      syncMcpStatus: () => {},
-      syncLspStatus: () => {},
-      syncDebugEngine: () => {},
-      bootstrap: () => {},
-      onWarn: () => {},
-      maxSessionMessages: 100,
-      sessionMessageLimit: (id) => (id === "ses_1" ? 300 : 100),
-      getActiveSessionID: () => "ses_1",
-    })
+    setStore(storePath("session", [{ id: "ses_1" }]))
+    flush()
+    setStore(storePath("message", "ses_1", messages.slice(0, 250)))
+    flush()
+    dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<Session, Todo, Diff, Status, Message, Part, typeof store>({
+        event: { type: "message.updated", properties: { info: messages[250] } },
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => {},
+        replyPermission: () => {},
+        replyQuestion: () => {},
+        syncMcpStatus: () => {},
+        syncLspStatus: () => {},
+        syncDebugEngine: () => {},
+        bootstrap: () => {},
+        onWarn: () => {},
+        maxSessionMessages: 100,
+        sessionMessageLimit: (id) => (id === "ses_1" ? 300 : 100),
+        getActiveSessionID: () => "ses_1",
+      }),
+    )
+    flush()
     expect(store.message.ses_1).toHaveLength(251)
     expect(store.message.ses_1[0]).toEqual(messages[0])
   })
@@ -96,26 +107,33 @@ describe("tui sync store event", () => {
       id: `msg_${String(i).padStart(4, "0")}`,
       sessionID: "ses_1",
     }))
-    setStore("session", [{ id: "ses_1" }])
-    setStore("message", "ses_1", messages.slice(0, 100))
-    setStore("message_cursor" as never, { ses_1: "cursor-before-msg_0000" } as never)
-    setStore("message_truncated" as never, { ses_1: true } as never)
-    dispatchStoreBackedSyncEvent<Session, Todo, Diff, Status, Message, Part, typeof store>({
-      event: { type: "message.updated", properties: { info: messages[100] } },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => {},
-      replyPermission: () => {},
-      replyQuestion: () => {},
-      syncMcpStatus: () => {},
-      syncLspStatus: () => {},
-      syncDebugEngine: () => {},
-      bootstrap: () => {},
-      onWarn: () => {},
-      maxSessionMessages: 100,
-      sessionMessageLimit: () => 100,
-      getActiveSessionID: () => "ses_1",
-    })
+    setStore(storePath("session", [{ id: "ses_1" }]))
+    flush()
+    setStore(storePath("message", "ses_1", messages.slice(0, 100)))
+    flush()
+    setStore(storePath("message_cursor" as never, { ses_1: "cursor-before-msg_0000" } as never))
+    flush()
+    setStore(storePath("message_truncated" as never, { ses_1: true } as never))
+    flush()
+    dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<Session, Todo, Diff, Status, Message, Part, typeof store>({
+        event: { type: "message.updated", properties: { info: messages[100] } },
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => {},
+        replyPermission: () => {},
+        replyQuestion: () => {},
+        syncMcpStatus: () => {},
+        syncLspStatus: () => {},
+        syncDebugEngine: () => {},
+        bootstrap: () => {},
+        onWarn: () => {},
+        maxSessionMessages: 100,
+        sessionMessageLimit: () => 100,
+        getActiveSessionID: () => "ses_1",
+      }),
+    )
+    flush()
     expect(store.message.ses_1).toHaveLength(100)
     expect(store.message.ses_1[0].id).toBe("msg_0001")
     expect((store as { message_cursor?: Record<string, string> }).message_cursor?.ses_1).toBeUndefined()
@@ -128,9 +146,40 @@ describe("tui sync store event", () => {
       id: `msg_${String(i).padStart(4, "0")}`,
       sessionID: "ses_1",
     }))
-    setStore("session", [{ id: "ses_1", revert: { messageID: messages[48].id } }])
-    setStore("message", "ses_1", messages)
+    setStore(storePath("session", [{ id: "ses_1", revert: { messageID: messages[48].id } }]))
+    flush()
+    setStore(storePath("message", "ses_1", messages))
+    flush()
     const update = () =>
+      dispatchAndFlush(
+        dispatchStoreBackedSyncEvent<
+          Session,
+          Todo,
+          Diff,
+          Status,
+          Message,
+          Part,
+          SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+        >({
+          event: { type: "message.updated", properties: { info: messages[349] } },
+          autonomous: false,
+          setStore,
+          clearSessionSyncState: () => {},
+          replyPermission: () => {},
+          replyQuestion: () => {},
+          syncMcpStatus: () => {},
+          syncLspStatus: () => {},
+          syncDebugEngine: () => {},
+          bootstrap: () => {},
+          onWarn: () => {},
+          maxSessionMessages: 100,
+        }),
+      )
+    update()
+    expect(store.message.ses_1).toHaveLength(350)
+    expect(store.message.ses_1[48].id).toBe(messages[48].id)
+    const original = store.session[0]
+    dispatchAndFlush(
       dispatchStoreBackedSyncEvent<
         Session,
         Todo,
@@ -140,7 +189,9 @@ describe("tui sync store event", () => {
         Part,
         SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
       >({
-        event: { type: "message.updated", properties: { info: messages[349] } },
+        event: JSON.parse(
+          JSON.stringify({ type: "session.updated", properties: { info: { id: "ses_1", revert: undefined } } }),
+        ),
         autonomous: false,
         setStore,
         clearSessionSyncState: () => {},
@@ -152,35 +203,9 @@ describe("tui sync store event", () => {
         bootstrap: () => {},
         onWarn: () => {},
         maxSessionMessages: 100,
-      })
-    update()
-    expect(store.message.ses_1).toHaveLength(350)
-    expect(store.message.ses_1[48].id).toBe(messages[48].id)
-    const original = store.session[0]
-    dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: JSON.parse(
-        JSON.stringify({ type: "session.updated", properties: { info: { id: "ses_1", revert: undefined } } }),
-      ),
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => {},
-      replyPermission: () => {},
-      replyQuestion: () => {},
-      syncMcpStatus: () => {},
-      syncLspStatus: () => {},
-      syncDebugEngine: () => {},
-      bootstrap: () => {},
-      onWarn: () => {},
-      maxSessionMessages: 100,
-    })
+      }),
+    )
+    flush()
     expect(store.session[0]).toBe(original)
     expect(store.session[0].revert).toBeUndefined()
     update()
@@ -190,40 +215,42 @@ describe("tui sync store event", () => {
     const [store, setStore] = createTestStore()
     const replies: string[] = []
 
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "permission.asked",
-        properties: {
-          id: "perm_1",
-          sessionID: "ses_1",
-          permission: "shell",
-          patterns: [],
-          metadata: {},
-          always: [],
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "permission.asked",
+          properties: {
+            id: "perm_1",
+            sessionID: "ses_1",
+            permission: "shell",
+            patterns: [],
+            metadata: {},
+            always: [],
+          },
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission(payload) {
-        replies.push(JSON.stringify(payload))
-      },
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission(payload) {
+          replies.push(JSON.stringify(payload))
+        },
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(replies).toEqual([])
@@ -253,33 +280,35 @@ describe("tui sync store event", () => {
       always: [],
     }
 
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "permission.asked",
-        properties: request,
-      },
-      autonomous: true,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission(payload) {
-        replies.push(payload)
-      },
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "permission.asked",
+          properties: request,
+        },
+        autonomous: true,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission(payload) {
+          replies.push(payload)
+        },
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     await Promise.resolve()
 
@@ -294,41 +323,43 @@ describe("tui sync store event", () => {
     const [store, setStore] = createTestStore()
     const replies: unknown[] = []
 
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "permission.asked",
-        properties: {
-          id: "perm_1",
-          sessionID: "ses_1",
-          permission: "shell",
-          patterns: [],
-          metadata: {},
-          always: [],
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "permission.asked",
+          properties: {
+            id: "perm_1",
+            sessionID: "ses_1",
+            permission: "shell",
+            patterns: [],
+            metadata: {},
+            always: [],
+          },
         },
-      },
-      autonomous: true,
-      autoReplyRequests: true,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission(payload) {
-        replies.push(payload)
-      },
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+        autonomous: true,
+        autoReplyRequests: true,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission(payload) {
+          replies.push(payload)
+        },
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     await Promise.resolve()
 
@@ -352,33 +383,35 @@ describe("tui sync store event", () => {
       ],
     }
 
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "question.asked",
-        properties: request,
-      },
-      autonomous: true,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion(payload) {
-        replies.push(payload)
-      },
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "question.asked",
+          properties: request,
+        },
+        autonomous: true,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion(payload) {
+          replies.push(payload)
+        },
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     await Promise.resolve()
 
@@ -393,55 +426,63 @@ describe("tui sync store event", () => {
     const [store, setStore] = createTestStore()
     const cleared: string[] = []
 
-    setStore({
-      permission: {
-        ses_1: [{ id: "perm_1", sessionID: "ses_1", permission: "shell", patterns: [], metadata: {}, always: [] }],
-      },
-      question: {},
-      todo: { ses_1: [{ id: "todo_1" }] },
-      session_diff: { ses_1: [{ path: "file.ts" }] },
-      session_status: { ses_1: "working" },
-      session_risk: { ses_1: reviewRisk },
-      session_goal: { ses_1: { objective: "delete" } },
-      session: [{ id: "ses_1" }],
-      message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
-      part: { msg_1: [{ id: "part_1", messageID: "msg_1" }] },
-      vcs: undefined,
-    })
-    // TUI transcript paging bags live on the same store; delete must drop them too.
-    setStore("message_cursor" as never, { ses_1: "cursor" } as never)
-    setStore("message_window" as never, { ses_1: 300 } as never)
-    setStore("message_truncated" as never, { ses_1: true } as never)
-
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "session.deleted",
-        properties: {
-          info: { id: "ses_1" },
+    setStore((draft) => {
+      Object.assign(draft, {
+        permission: {
+          ses_1: [{ id: "perm_1", sessionID: "ses_1", permission: "shell", patterns: [], metadata: {}, always: [] }],
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState(sessionID) {
-        cleared.push(sessionID)
-      },
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
+        question: {},
+        todo: { ses_1: [{ id: "todo_1" }] },
+        session_diff: { ses_1: [{ path: "file.ts" }] },
+        session_status: { ses_1: "working" },
+        session_risk: { ses_1: reviewRisk },
+        session_goal: { ses_1: { objective: "delete" } },
+        session: [{ id: "ses_1" }],
+        message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
+        part: { msg_1: [{ id: "part_1", messageID: "msg_1" }] },
+        vcs: undefined,
+      })
     })
+    flush()
+    // TUI transcript paging bags live on the same store; delete must drop them too.
+    setStore(storePath("message_cursor" as never, { ses_1: "cursor" } as never))
+    flush()
+    setStore(storePath("message_window" as never, { ses_1: 300 } as never))
+    flush()
+    setStore(storePath("message_truncated" as never, { ses_1: true } as never))
+    flush()
+
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "session.deleted",
+          properties: {
+            info: { id: "ses_1" },
+          },
+        },
+        autonomous: false,
+        setStore,
+        clearSessionSyncState(sessionID) {
+          cleared.push(sessionID)
+        },
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(cleared).toEqual(["ses_1"])
@@ -469,31 +510,36 @@ describe("tui sync store event", () => {
   test("applies session status idle updates so the TUI can clear thinking state after interrupt", () => {
     const [store, setStore] = createTestStore()
 
-    setStore("session_status", "ses_1", {
-      type: "busy",
-      waitState: "llm",
-    })
+    setStore(
+      storePath("session_status", "ses_1", {
+        type: "busy",
+        waitState: "llm",
+      }),
+    )
+    flush()
 
-    const handled = dispatchStoreBackedSyncEvent({
-      event: {
-        type: "session.status",
-        properties: {
-          sessionID: "ses_1",
-          status: { type: "idle" } as Status,
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent({
+        event: {
+          type: "session.status",
+          properties: {
+            sessionID: "ses_1",
+            status: { type: "idle" } as Status,
+          },
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(store.session_status.ses_1).toEqual({ type: "idle" })
@@ -502,29 +548,31 @@ describe("tui sync store event", () => {
   test("applies live goal updates to the session goal bucket", () => {
     const [store, setStore] = createTestStore()
 
-    const handled = dispatchStoreBackedSyncEvent({
-      event: {
-        type: "session.goal",
-        properties: {
-          sessionID: "ses_1",
-          goal: {
-            objective: "finish all phases",
-            status: "active",
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent({
+        event: {
+          type: "session.goal",
+          properties: {
+            sessionID: "ses_1",
+            goal: {
+              objective: "finish all phases",
+              status: "active",
+            },
           },
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(store.session_goal.ses_1).toEqual({
@@ -546,8 +594,33 @@ describe("tui sync store event", () => {
         properties: { item: { id: "task_1", sessionID: "ses_1", status: "running" } },
       },
     ] as const) {
-      const handled = dispatchStoreBackedSyncEvent({
-        event,
+      const handled = dispatchAndFlush(
+        dispatchStoreBackedSyncEvent({
+          event,
+          autonomous: false,
+          setStore,
+          clearSessionSyncState: () => undefined,
+          replyPermission: () => undefined,
+          replyQuestion: () => undefined,
+          syncMcpStatus: () => undefined,
+          syncLspStatus: () => undefined,
+          syncDebugEngine: () => undefined,
+          bootstrap: () => undefined,
+          onWarn: () => undefined,
+          maxSessionMessages: 100,
+        }),
+      )
+      expect(handled).toBe(true)
+    }
+
+    expect(store.task_queue).toEqual([{ id: "task_1", sessionID: "ses_1", status: "running" }])
+
+    const deleted = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent({
+        event: {
+          type: "task.queue.deleted",
+          properties: { id: "task_1", projectID: "project_1", sessionID: "ses_1" },
+        },
         autonomous: false,
         setStore,
         clearSessionSyncState: () => undefined,
@@ -559,29 +632,8 @@ describe("tui sync store event", () => {
         bootstrap: () => undefined,
         onWarn: () => undefined,
         maxSessionMessages: 100,
-      })
-      expect(handled).toBe(true)
-    }
-
-    expect(store.task_queue).toEqual([{ id: "task_1", sessionID: "ses_1", status: "running" }])
-
-    const deleted = dispatchStoreBackedSyncEvent({
-      event: {
-        type: "task.queue.deleted",
-        properties: { id: "task_1", projectID: "project_1", sessionID: "ses_1" },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+      }),
+    )
 
     expect(deleted).toBe(true)
     expect(store.task_queue).toEqual([])
@@ -590,46 +642,51 @@ describe("tui sync store event", () => {
   test("removes part buckets for messages trimmed by maxSessionMessages", () => {
     const [store, setStore] = createTestStore()
 
-    setStore({
-      message: {
-        ses_1: [
-          { id: "msg_1", sessionID: "ses_1" },
-          { id: "msg_2", sessionID: "ses_1" },
-        ],
-      },
-      part: {
-        msg_1: [{ id: "part_1", messageID: "msg_1" }],
-        msg_2: [{ id: "part_2", messageID: "msg_2" }],
-      },
-    })
-
-    const handled = dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: {
-        type: "message.updated",
-        properties: {
-          info: { id: "msg_3", sessionID: "ses_1" },
+    setStore((draft) => {
+      Object.assign(draft, {
+        message: {
+          ses_1: [
+            { id: "msg_1", sessionID: "ses_1" },
+            { id: "msg_2", sessionID: "ses_1" },
+          ],
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 2,
+        part: {
+          msg_1: [{ id: "part_1", messageID: "msg_1" }],
+          msg_2: [{ id: "part_2", messageID: "msg_2" }],
+        },
+      })
     })
+    flush()
+
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: {
+          type: "message.updated",
+          properties: {
+            info: { id: "msg_3", sessionID: "ses_1" },
+          },
+        },
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 2,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(store.message.ses_1).toEqual([
@@ -643,36 +700,41 @@ describe("tui sync store event", () => {
 
   test("an elided part snapshot whose prefix the renderer holds applies without a resync", () => {
     const [store, setStore] = createTestStore()
-    setStore({
-      message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
-      part: { msg_1: [{ id: "part_1", messageID: "msg_1", type: "text", text: "Hello, wor" }] },
+    setStore((draft) => {
+      Object.assign(draft, {
+        message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
+        part: { msg_1: [{ id: "part_1", messageID: "msg_1", type: "text", text: "Hello, wor" }] },
+      })
     })
+    flush()
     const resync = vi.fn()
     const warn = vi.fn()
     const dispatch = (event: unknown) =>
-      dispatchStoreBackedSyncEvent<
-        Session,
-        Todo,
-        Diff,
-        Status,
-        Message,
-        Part,
-        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-      >({
-        event: event as never,
-        autonomous: false,
-        setStore,
-        clearSessionSyncState: () => undefined,
-        replyPermission: () => undefined,
-        replyQuestion: () => undefined,
-        syncMcpStatus: () => undefined,
-        syncLspStatus: () => undefined,
-        syncDebugEngine: () => undefined,
-        bootstrap: () => undefined,
-        resyncSession: resync,
-        onWarn: warn,
-        maxSessionMessages: 10,
-      })
+      dispatchAndFlush(
+        dispatchStoreBackedSyncEvent<
+          Session,
+          Todo,
+          Diff,
+          Status,
+          Message,
+          Part,
+          SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+        >({
+          event: event as never,
+          autonomous: false,
+          setStore,
+          clearSessionSyncState: () => undefined,
+          replyPermission: () => undefined,
+          replyQuestion: () => undefined,
+          syncMcpStatus: () => undefined,
+          syncLspStatus: () => undefined,
+          syncDebugEngine: () => undefined,
+          bootstrap: () => undefined,
+          resyncSession: resync,
+          onWarn: warn,
+          maxSessionMessages: 10,
+        }),
+      )
     const elided = (end: number, tail: string, extra: Record<string, unknown> = {}) => ({
       type: "message.part.updated",
       properties: {
@@ -740,35 +802,40 @@ describe("tui sync store event", () => {
 
   test("deltas cannot heal a part an elided snapshot re-inserted without text", () => {
     const [store, setStore] = createTestStore()
-    setStore({
-      message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
-      part: {},
+    setStore((draft) => {
+      Object.assign(draft, {
+        message: { ses_1: [{ id: "msg_1", sessionID: "ses_1" }] },
+        part: {},
+      })
     })
+    flush()
     const resync = vi.fn()
     const dispatch = (event: unknown) =>
-      dispatchStoreBackedSyncEvent<
-        Session,
-        Todo,
-        Diff,
-        Status,
-        Message,
-        Part,
-        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-      >({
-        event: event as never,
-        autonomous: false,
-        setStore,
-        clearSessionSyncState: () => undefined,
-        replyPermission: () => undefined,
-        replyQuestion: () => undefined,
-        syncMcpStatus: () => undefined,
-        syncLspStatus: () => undefined,
-        syncDebugEngine: () => undefined,
-        bootstrap: () => undefined,
-        resyncSession: resync,
-        onWarn: () => undefined,
-        maxSessionMessages: 10,
-      })
+      dispatchAndFlush(
+        dispatchStoreBackedSyncEvent<
+          Session,
+          Todo,
+          Diff,
+          Status,
+          Message,
+          Part,
+          SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+        >({
+          event: event as never,
+          autonomous: false,
+          setStore,
+          clearSessionSyncState: () => undefined,
+          replyPermission: () => undefined,
+          replyQuestion: () => undefined,
+          syncMcpStatus: () => undefined,
+          syncLspStatus: () => undefined,
+          syncDebugEngine: () => undefined,
+          bootstrap: () => undefined,
+          resyncSession: resync,
+          onWarn: () => undefined,
+          maxSessionMessages: 10,
+        }),
+      )
 
     // msg_1 is in the transcript while the renderer holds no part for it: the
     // state a session snapshot that raced the stream leaves behind.
@@ -794,23 +861,25 @@ describe("tui sync store event", () => {
   test("applies runtime branch updates through the same store-backed dispatcher", () => {
     const [store, setStore] = createTestStore()
 
-    const handled = dispatchStoreBackedSyncEvent({
-      event: {
-        type: "vcs.branch.updated",
-        properties: { branch: "feature/test" },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent({
+        event: {
+          type: "vcs.branch.updated",
+          properties: { branch: "feature/test" },
+        },
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     expect(handled).toBe(true)
     expect(store.vcs).toEqual({ branch: "feature/test" })
@@ -821,37 +890,39 @@ describe("tui sync store event", () => {
     const scheduled: string[] = []
     const synced: string[] = []
 
-    const handled = dispatchStoreBackedSyncEvent({
-      event: {
-        type: "workflow.child.updated",
-        properties: {
-          child: {
-            id: "child_1",
-            runID: "workflow_run_1",
-            phaseID: "phase_1",
-            status: "completed",
+    const handled = dispatchAndFlush(
+      dispatchStoreBackedSyncEvent({
+        event: {
+          type: "workflow.child.updated",
+          properties: {
+            child: {
+              id: "child_1",
+              runID: "workflow_run_1",
+              phaseID: "phase_1",
+              status: "completed",
+            },
           },
         },
-      },
-      autonomous: false,
-      setStore,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      syncWorkflowDashboard: () => {
-        synced.push("workflow")
-      },
-      scheduleRuntimeProbe(task) {
-        scheduled.push(task.key)
-        void Promise.resolve(task.run())
-      },
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+        autonomous: false,
+        setStore,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        syncWorkflowDashboard: () => {
+          synced.push("workflow")
+        },
+        scheduleRuntimeProbe(task) {
+          scheduled.push(task.key)
+          void Promise.resolve(task.run())
+        },
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
 
     await Promise.resolve()
 
@@ -872,27 +943,29 @@ describe("tui sync store event", () => {
         properties: { entry: { id: "workflow_budget_1" }, exceeded: ["total tokens 101/100"] },
       },
     ] as const) {
-      const handled = dispatchStoreBackedSyncEvent({
-        event,
-        autonomous: false,
-        setStore,
-        clearSessionSyncState: () => undefined,
-        replyPermission: () => undefined,
-        replyQuestion: () => undefined,
-        syncMcpStatus: () => undefined,
-        syncLspStatus: () => undefined,
-        syncDebugEngine: () => undefined,
-        syncWorkflowDashboard: () => {
-          synced.push("workflow")
-        },
-        scheduleRuntimeProbe(task) {
-          scheduled.push(task.key)
-          void Promise.resolve(task.run())
-        },
-        bootstrap: () => undefined,
-        onWarn: () => undefined,
-        maxSessionMessages: 100,
-      })
+      const handled = dispatchAndFlush(
+        dispatchStoreBackedSyncEvent({
+          event,
+          autonomous: false,
+          setStore,
+          clearSessionSyncState: () => undefined,
+          replyPermission: () => undefined,
+          replyQuestion: () => undefined,
+          syncMcpStatus: () => undefined,
+          syncLspStatus: () => undefined,
+          syncDebugEngine: () => undefined,
+          syncWorkflowDashboard: () => {
+            synced.push("workflow")
+          },
+          scheduleRuntimeProbe(task) {
+            scheduled.push(task.key)
+            void Promise.resolve(task.run())
+          },
+          bootstrap: () => undefined,
+          onWarn: () => undefined,
+          maxSessionMessages: 100,
+        }),
+      )
 
       expect(handled).toBe(true)
     }
@@ -911,29 +984,31 @@ describe("heap-pressure adaptive transcript budget", () => {
     event: unknown,
     activeSessionID = "ses_1",
   ) {
-    return dispatchStoreBackedSyncEvent<
-      Session,
-      Todo,
-      Diff,
-      Status,
-      Message,
-      Part,
-      SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
-    >({
-      event: event as never,
-      autonomous: false,
-      setStore,
-      getActiveSessionID: () => activeSessionID,
-      clearSessionSyncState: () => undefined,
-      replyPermission: () => undefined,
-      replyQuestion: () => undefined,
-      syncMcpStatus: () => undefined,
-      syncLspStatus: () => undefined,
-      syncDebugEngine: () => undefined,
-      bootstrap: () => undefined,
-      onWarn: () => undefined,
-      maxSessionMessages: 100,
-    })
+    return dispatchAndFlush(
+      dispatchStoreBackedSyncEvent<
+        Session,
+        Todo,
+        Diff,
+        Status,
+        Message,
+        Part,
+        SyncEventStoreState<Session, Todo, Diff, Status, Message, Part>
+      >({
+        event: event as never,
+        autonomous: false,
+        setStore,
+        getActiveSessionID: () => activeSessionID,
+        clearSessionSyncState: () => undefined,
+        replyPermission: () => undefined,
+        replyQuestion: () => undefined,
+        syncMcpStatus: () => undefined,
+        syncLspStatus: () => undefined,
+        syncDebugEngine: () => undefined,
+        bootstrap: () => undefined,
+        onWarn: () => undefined,
+        maxSessionMessages: 100,
+      }),
+    )
   }
 
   test("high heap pressure narrows the admitted transcript toward the floor", () => {

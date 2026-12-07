@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { useSync } from "@tui/context/sync"
@@ -119,7 +119,7 @@ function DialogDiffDetail(props: { diff: Snapshot.FileDiff }) {
   const dialog = useDialog()
   const { theme } = useTheme()
 
-  onMount(() => dialog.setSize("large"))
+  onSettled(() => dialog.setSize("large"))
 
   const lines = createMemo(() => computeDiffLines(props.diff.before ?? "", props.diff.after ?? ""))
 
@@ -163,7 +163,7 @@ export function DialogDiffViewer(props: { sessionID: string }) {
   const sync = useSync()
   const { theme } = useTheme()
 
-  onMount(() => dialog.setSize("large"))
+  onSettled(() => dialog.setSize("large"))
 
   const diffs = createMemo<Snapshot.FileDiff[]>(() => {
     const sessionDiffs = sync.data.session_diff[props.sessionID] ?? []

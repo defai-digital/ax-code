@@ -1,7 +1,8 @@
 import { truncateDetail } from "../../inline/prompt-detail"
 import { useLanguage } from "@tui/context/language"
-import { createStore, produce } from "solid-js/store"
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import { createStore } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
 import type { TextareaRenderable } from "ax-tui"
 import { useKeybind } from "../../context/keybind"
@@ -59,11 +60,9 @@ export function QuestionPrompt(props: {
   // state per request, or the previous reply's `submitting` swallows every
   // input for the new one (and stale answers show). Mirrors permission.tsx.
   createEffect(
-    on(
-      () => props.request.id,
-      () => setStore({ tab: 0, answers: [], custom: [], selected: 0, editing: false, submitting: false }),
-      { defer: true },
-    ),
+    () => props.request.id,
+    () => setStore(() => ({ tab: 0, answers: [], custom: [], selected: 0, editing: false, submitting: false })),
+    { defer: true },
   )
 
   // A reply the server accepts for an already-dead ask (the awaiting turn was
@@ -72,16 +71,14 @@ export function QuestionPrompt(props: {
   // locally once the reply succeeds; the event-driven removal is a no-op when
   // it also arrives. Mirrors permission.tsx / BUG-005.
   function removeRequestLocally(sessionID: string, id: string) {
-    sync.set(
-      "question",
-      produce((draft: Record<string, QuestionRequest[]>) => {
-        const list = draft[sessionID]
-        if (!list) return
-        const index = list.findIndex((x) => x.id === id)
-        if (index >= 0) list.splice(index, 1)
-        if (list.length === 0) delete draft[sessionID]
-      }),
-    )
+    sync.set(($store) => {
+      const draft = $store.question
+      const list = draft[sessionID]
+      if (!list) return
+      const index = list.findIndex((x) => x.id === id)
+      if (index >= 0) list.splice(index, 1)
+      if (list.length === 0) delete draft[sessionID]
+    })
   }
 
   let textarea: TextareaRenderable | undefined
@@ -108,7 +105,7 @@ export function QuestionPrompt(props: {
     // Idempotent guard: ignore further submissions once a reply for this
     // request is already in flight. See #241.
     if (store.submitting) return
-    setStore("submitting", true)
+    setStore(storePath("submitting", true))
     // Capture the reply target now: by the time the reply resolves,
     // props.request may already be the next queued request.
     const { sessionID, id } = props.request
@@ -132,7 +129,7 @@ export function QuestionPrompt(props: {
         // The prompt stays mounted on failure, so the user can retry. See
         // #255, #341. A late failure for a request that was already replaced
         // by the next queued one must not clear that request's guard.
-        if (props.request.id === id) setStore("submitting", false)
+        if (props.request.id === id) setStore(storePath("submitting", false))
         log.warn(failureLabel, { error, requestID: id })
         toast.show({
           message: error instanceof Error ? error.message : failureMessage,
@@ -169,11 +166,11 @@ export function QuestionPrompt(props: {
   function pick(answer: string, custom: boolean = false) {
     const answers = [...store.answers]
     answers[store.tab] = [answer]
-    setStore("answers", answers)
+    setStore(storePath("answers", answers))
     if (custom) {
       const inputs = [...store.custom]
       inputs[store.tab] = answer
-      setStore("custom", inputs)
+      setStore(storePath("custom", inputs))
     }
     if (single()) {
       submitQuestionRequest(
@@ -187,8 +184,8 @@ export function QuestionPrompt(props: {
       )
       return
     }
-    setStore("tab", store.tab + 1)
-    setStore("selected", 0)
+    setStore(storePath("tab", store.tab + 1))
+    setStore(storePath("selected", 0))
   }
 
   function toggle(answer: string) {
@@ -199,22 +196,22 @@ export function QuestionPrompt(props: {
     if (index !== -1) next.splice(index, 1)
     const answers = [...store.answers]
     answers[store.tab] = next
-    setStore("answers", answers)
+    setStore(storePath("answers", answers))
   }
 
   function moveTo(index: number) {
-    setStore("selected", index)
+    setStore(storePath("selected", index))
   }
 
   function selectTab(index: number) {
-    setStore("tab", index)
-    setStore("selected", 0)
+    setStore(storePath("tab", index))
+    setStore(storePath("selected", 0))
   }
 
   function selectOption() {
     if (other()) {
       if (!multi()) {
-        setStore("editing", true)
+        setStore(storePath("editing", true))
         return
       }
       const value = input()
@@ -222,7 +219,7 @@ export function QuestionPrompt(props: {
         toggle(value)
         return
       }
-      setStore("editing", true)
+      setStore(storePath("editing", true))
       return
     }
     const opt = options()[store.selected]
@@ -239,26 +236,30 @@ export function QuestionPrompt(props: {
   useKeyboard((evt) => {
     // Skip processing if a dialog (e.g., command palette) is open
     if (dialog.stack.length > 0) return
+    const consume = () => {
+      evt.preventDefault()
+      evt.stopPropagation()
+    }
 
     // When editing custom answer textarea
     if (store.editing && !confirm()) {
       if (evt.name === "escape") {
-        evt.preventDefault()
-        setStore("editing", false)
+        consume()
+        setStore(storePath("editing", false))
         return
       }
       if (keybind.match("input_clear", evt)) {
-        evt.preventDefault()
+        consume()
         const text = textarea?.plainText ?? ""
         if (!text) {
-          setStore("editing", false)
+          setStore(storePath("editing", false))
           return
         }
         textarea?.setText("")
         return
       }
       if (evt.name === "return") {
-        evt.preventDefault()
+        consume()
         const text = textarea?.plainText?.trim() ?? ""
         const prev = store.custom[store.tab]
 
@@ -266,20 +267,20 @@ export function QuestionPrompt(props: {
           if (prev) {
             const inputs = [...store.custom]
             inputs[store.tab] = ""
-            setStore("custom", inputs)
+            setStore(storePath("custom", inputs))
 
             const answers = [...store.answers]
             answers[store.tab] = (answers[store.tab] ?? []).filter((x) => x !== prev)
-            setStore("answers", answers)
+            setStore(storePath("answers", answers))
           }
-          setStore("editing", false)
+          setStore(storePath("editing", false))
           return
         }
 
         if (multi()) {
           const inputs = [...store.custom]
           inputs[store.tab] = text
-          setStore("custom", inputs)
+          setStore(storePath("custom", inputs))
 
           const existing = store.answers[store.tab] ?? []
           const next = [...existing]
@@ -290,13 +291,13 @@ export function QuestionPrompt(props: {
           if (!next.includes(text)) next.push(text)
           const answers = [...store.answers]
           answers[store.tab] = next
-          setStore("answers", answers)
-          setStore("editing", false)
+          setStore(storePath("answers", answers))
+          setStore(storePath("editing", false))
           return
         }
 
         pick(text, true)
-        setStore("editing", false)
+        setStore(storePath("editing", false))
         return
       }
       // Let textarea handle all other keys
@@ -304,28 +305,28 @@ export function QuestionPrompt(props: {
     }
 
     if (evt.name === "left" || evt.name === "h") {
-      evt.preventDefault()
+      consume()
       selectTab((store.tab - 1 + tabs()) % tabs())
     }
 
     if (evt.name === "right" || evt.name === "l") {
-      evt.preventDefault()
+      consume()
       selectTab((store.tab + 1) % tabs())
     }
 
     if (evt.name === "tab") {
-      evt.preventDefault()
+      consume()
       const direction = evt.shift ? -1 : 1
       selectTab((store.tab + direction + tabs()) % tabs())
     }
 
     if (confirm()) {
       if (evt.name === "return") {
-        evt.preventDefault()
+        consume()
         submit()
       }
       if (evt.name === "escape" || keybind.match("app_exit", evt)) {
-        evt.preventDefault()
+        consume()
         reject()
       }
     } else {
@@ -336,18 +337,18 @@ export function QuestionPrompt(props: {
 
       if (total === 0) {
         if (evt.name === "escape" || keybind.match("app_exit", evt)) {
-          evt.preventDefault()
+          consume()
           reject()
           return
         }
         if (evt.name === "return" || evt.name === "up" || evt.name === "down" || evt.name === "j" || evt.name === "k") {
-          evt.preventDefault()
+          consume()
         }
         return
       }
 
       if (!Number.isNaN(digit) && digit >= 1 && digit <= max) {
-        evt.preventDefault()
+        consume()
         const index = digit - 1
         moveTo(index)
         selectOption()
@@ -355,22 +356,22 @@ export function QuestionPrompt(props: {
       }
 
       if (evt.name === "up" || evt.name === "k") {
-        evt.preventDefault()
+        consume()
         moveTo((store.selected - 1 + total) % total)
       }
 
       if (evt.name === "down" || evt.name === "j") {
-        evt.preventDefault()
+        consume()
         moveTo((store.selected + 1) % total)
       }
 
       if (evt.name === "return") {
-        evt.preventDefault()
+        consume()
         selectOption()
       }
 
       if (evt.name === "escape" || keybind.match("app_exit", evt)) {
-        evt.preventDefault()
+        consume()
         reject()
       }
     }

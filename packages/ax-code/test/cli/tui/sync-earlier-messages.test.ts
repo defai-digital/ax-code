@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from "vitest"
 import { readFileSync } from "node:fs"
 import { transformSync } from "esbuild"
-import { createStore } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { flush, createStore } from "solid-js"
 import { createStoreBackedSessionSyncController } from "../../../src/cli/tui/context/sync-session-sync"
 import { createEarlierMessageLoader } from "../../../src/cli/tui/context/sync-earlier-messages"
 import { adoptHistoryCursor, sessionMessageLimit } from "../../../src/cli/tui/context/sync-message-window"
@@ -150,7 +151,8 @@ describe("message window integration", () => {
       session_diff: {},
       session_goal: {},
     })
-    setStore("message_window", "session", 200)
+    setStore(storePath("message_window", "session", 200))
+    flush()
     let cursor: string | undefined = "refreshed-cursor"
     const controller = createStoreBackedSessionSyncController<
       { id: string },

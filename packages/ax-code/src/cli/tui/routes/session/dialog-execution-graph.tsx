@@ -1,7 +1,7 @@
 import { useLanguage } from "@tui/context/language"
 import { TextAttributes } from "ax-tui"
 import { useTheme } from "@tui/context/theme"
-import { createMemo, For, onMount, Show } from "solid-js"
+import { createMemo, For, onSettled, Show } from "solid-js"
 import { useDialog } from "../../ui/dialog"
 import { SessionGraph } from "./graph"
 
@@ -11,7 +11,7 @@ export function DialogExecutionGraph(props: { sessionID: string }) {
   const dialog = useDialog()
   const { theme } = useTheme()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

@@ -68,7 +68,7 @@ async function runSolidScenario(source: string): Promise<void> {
 test.skipIf(!supportsFfi)("Dynamic rejects prototype-chain component names as unknown types", async () => {
   await runSolidScenario(`
 import assert from "node:assert/strict"
-import { ErrorBoundary } from "solid-js"
+import { Errored } from "solid-js"
 import { Dynamic, testRender } from "@defai-digital/ax-tui/solid"
 
 for (const component of ["constructor", "toString"]) {
@@ -76,9 +76,9 @@ for (const component of ["constructor", "toString"]) {
   try {
     setup = await testRender(
       () => (
-        <ErrorBoundary fallback={(err) => { caught = err; return <text>failed</text> }}>
+        <Errored fallback={(err) => { caught = err(); return <text>failed</text> }}>
           <Dynamic component={component} />
-        </ErrorBoundary>
+        </Errored>
       ),
       { width: 20, height: 4, useKittyKeyboard: null },
     )
@@ -99,7 +99,7 @@ process.stdout.write("AX_SOLID_DYNAMIC_PROTO_COMPLETE")
 test.skipIf(!supportsFfi)("Portal disposes its content root when mount content throws", async () => {
   await runSolidScenario(`
 import assert from "node:assert/strict"
-import { createSignal, ErrorBoundary, onCleanup, Show } from "solid-js"
+import { createSignal, Errored, onCleanup, Show } from "solid-js"
 import { Portal, testRender } from "@defai-digital/ax-tui/solid"
 import { Renderable } from "@defai-digital/ax-tui"
 
@@ -113,12 +113,12 @@ const SpyingChild = () => {
 const setup = await testRender(
   () => (
     <Show when={show()}>
-      <ErrorBoundary fallback={(err) => { caught = err; return <text>failed</text> }}>
+      <Errored fallback={(err) => { caught = err(); return <text>failed</text> }}>
         <Portal>
           <SpyingChild />
           <Boom />
         </Portal>
-      </ErrorBoundary>
+      </Errored>
     </Show>
   ),
   { width: 20, height: 6, useKittyKeyboard: null },

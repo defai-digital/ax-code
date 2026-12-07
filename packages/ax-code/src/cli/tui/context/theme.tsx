@@ -1,6 +1,7 @@
 import { CliRenderEvents, SyntaxStyle, RGBA, type TerminalColors } from "ax-tui"
 import path from "path"
-import { createEffect, createMemo, on, onCleanup, onMount } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import { createEffect, createMemo, onCleanup, onSettled } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { Glob } from "../../../util/glob"
 import { DEFAULT_THEMES, type ThemeColors, type ThemeJson, type ColorValue } from "./theme-defaults"
@@ -8,7 +9,7 @@ import { getSyntaxRules } from "./theme-syntax"
 import { useKV } from "./kv"
 import { useToast } from "../ui/toast"
 import { useRenderer } from "ax-tui/solid"
-import { createStore, produce } from "solid-js/store"
+import { createStore } from "solid-js"
 import { Global } from "@/global"
 import { Filesystem } from "@/util/filesystem"
 import { useTuiConfig } from "./tui-config"
@@ -222,10 +223,12 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       ready: false,
     })
 
-    createEffect(() => {
-      const theme = config.theme
-      if (theme) setStore("active", resolveThemeAlias(theme))
-    })
+    createEffect(
+      () => config.theme,
+      (theme) => {
+        if (theme) setStore(storePath("active", resolveThemeAlias(theme)))
+      },
+    )
 
     // kv.json loads asynchronously, so the store init above almost always
     // runs before the persisted values land and falls back to defaults —
@@ -235,26 +238,24 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
     let userSetTheme = false
     let userSetMode = false
     createEffect(
-      on(
-        () => kv.ready,
-        (ready) => {
-          if (!ready) return
-          const savedLock = pick(kv.get("theme_mode_lock"))
-          const savedMode = savedLock ?? pick(kv.get("theme_mode"))
-          if (!userSetMode) {
-            if (savedLock && savedLock !== store.lock) setStore("lock", savedLock)
-            if (savedMode && savedMode !== store.mode) setStore("mode", savedMode)
+      () => kv.ready,
+      (ready) => {
+        if (!ready) return
+        const savedLock = pick(kv.get("theme_mode_lock"))
+        const savedMode = savedLock ?? pick(kv.get("theme_mode"))
+        if (!userSetMode) {
+          if (savedLock && savedLock !== store.lock) setStore(storePath("lock", savedLock))
+          if (savedMode && savedMode !== store.mode) setStore(storePath("mode", savedMode))
+        }
+        const savedTheme = kv.get("theme")
+        if (!userSetTheme && !config.theme && typeof savedTheme === "string") {
+          const resolved = resolveThemeAlias(savedTheme)
+          if (resolved !== store.active) {
+            if (resolved !== "system" && !store.themes[resolved]) void ensureCustomThemesLoaded()
+            setStore(storePath("active", resolved))
           }
-          const savedTheme = kv.get("theme")
-          if (!userSetTheme && !config.theme && typeof savedTheme === "string") {
-            const resolved = resolveThemeAlias(savedTheme)
-            if (resolved !== store.active) {
-              if (resolved !== "system" && !store.themes[resolved]) void ensureCustomThemesLoaded()
-              setStore("active", resolved)
-            }
-          }
-        },
-      ),
+        }
+      },
     )
 
     let customThemesLoaded = false
@@ -265,49 +266,45 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       customThemesPromise = getCustomThemes()
         .then((custom) => {
           customThemesLoaded = true
-          setStore(
-            produce((draft) => {
-              Object.assign(draft.themes, custom)
-            }),
-          )
+          setStore((draft) => {
+            Object.assign(draft.themes, custom)
+          })
         })
         .catch(() => {
-          setStore("active", DEFAULT_THEME)
+          setStore(storePath("active", DEFAULT_THEME))
         })
         .finally(() => {
           customThemesPromise = undefined
           if (store.active !== "system") {
-            setStore("ready", true)
+            setStore(storePath("ready", true))
           }
         })
       return customThemesPromise
     }
 
     createEffect(
-      on(
-        () => store.active,
-        (active) => {
-          if (active !== "system") return
-          if (!Flag.AX_CODE_TUI_ADVANCED_TERMINAL) {
-            setStore("ready", true)
-            return
-          }
-          setStore("ready", false)
-          const cancel = scheduleDeferredStartupTask(() => resolveSystemTheme(store.mode), {
-            name: "system-theme-discovery",
-            delayMs: THEME_DISCOVERY_DELAY_MS,
-          })
-          onCleanup(cancel)
-        },
-      ),
+      () => store.active,
+      (active) => {
+        if (active !== "system") return
+        if (!Flag.AX_CODE_TUI_ADVANCED_TERMINAL) {
+          setStore(storePath("ready", true))
+          return
+        }
+        setStore(storePath("ready", false))
+        const cancel = scheduleDeferredStartupTask(() => resolveSystemTheme(store.mode), {
+          name: "system-theme-discovery",
+          delayMs: THEME_DISCOVERY_DELAY_MS,
+        })
+        return cancel
+      },
     )
 
-    onMount(() => {
+    onSettled(() => {
       const cancel = scheduleDeferredStartupTask(() => ensureCustomThemesLoaded(), {
         name: "custom-theme-hydration",
         delayMs: THEME_DISCOVERY_DELAY_MS,
       })
-      onCleanup(cancel)
+      return cancel
     })
 
     // renderer.getPalette() is an uncancellable async terminal query. Two
@@ -332,26 +329,22 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
             kv.set("theme_mode", detectedMode)
           }
           if (!colors.palette[0]) {
-            setStore(
-              produce((draft) => {
-                draft.mode = nextMode
-                if (draft.active === "system") {
-                  draft.active = DEFAULT_THEME
-                  draft.ready = true
-                }
-              }),
-            )
-            return
-          }
-          setStore(
-            produce((draft) => {
+            setStore((draft) => {
               draft.mode = nextMode
-              draft.themes.system = generateSystem(colors, nextMode)
               if (draft.active === "system") {
+                draft.active = DEFAULT_THEME
                 draft.ready = true
               }
-            }),
-          )
+            })
+            return
+          }
+          setStore((draft) => {
+            draft.mode = nextMode
+            draft.themes.system = generateSystem(colors, nextMode)
+            if (draft.active === "system") {
+              draft.ready = true
+            }
+          })
         })
     }
 
@@ -361,23 +354,23 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       // a redundant write racing the initial kv.json load.
       if (store.mode === mode) return
       kv.set("theme_mode", mode)
-      setStore("mode", mode)
+      setStore(storePath("mode", mode))
       renderer.clearPaletteCache()
       if (!Flag.AX_CODE_TUI_ADVANCED_TERMINAL) {
-        setStore("ready", true)
+        setStore(storePath("ready", true))
         return
       }
       resolveSystemTheme(mode)
     }
 
     function pin(mode: "dark" | "light" = store.mode) {
-      setStore("lock", mode)
+      setStore(storePath("lock", mode))
       kv.set("theme_mode_lock", mode)
       apply(mode)
     }
 
     function free() {
-      setStore("lock", undefined)
+      setStore(storePath("lock", undefined))
       kv.set("theme_mode_lock", undefined)
       const mode = renderer.themeMode
       if (mode) apply(mode)
@@ -420,9 +413,10 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       }
     })
 
-    createEffect(() => {
-      renderer.setBackgroundColor(values().background)
-    })
+    createEffect(
+      () => values().background,
+      (background) => renderer.setBackgroundColor(background),
+    )
 
     const syntax = createMemo(() => generateSyntax(values()))
     const subtleSyntax = createMemo(() => generateSubtleSyntax(values()))
@@ -432,12 +426,8 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
     // in-flight work (an async highlight) that may still read it.
     const syntaxDisposer = createDeferredDisposer()
     const subtleSyntaxDisposer = createDeferredDisposer()
-    createEffect(() => {
-      syntaxDisposer.track(syntax())
-    })
-    createEffect(() => {
-      subtleSyntaxDisposer.track(subtleSyntax())
-    })
+    createEffect(syntax, (style) => syntaxDisposer.track(style))
+    createEffect(subtleSyntax, (style) => subtleSyntaxDisposer.track(style))
     onCleanup(() => {
       try {
         syntaxDisposer.dispose()
@@ -501,7 +491,7 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
         if (resolved !== "system" && !store.themes[resolved]) {
           void ensureCustomThemesLoaded()
         }
-        setStore("active", resolved)
+        setStore(storePath("active", resolved))
         kv.set("theme", resolved)
       },
       get ready() {

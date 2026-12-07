@@ -29,9 +29,12 @@ let ready = false
 function Controls() {
   dialog = useDialog()
   const kv = useKV()
-  createEffect(() => {
-    ready = kv.ready
-  })
+  createEffect(
+    () => kv.ready,
+    (value) => {
+      ready = value
+    },
+  )
   return null
 }
 function Providers(props: ParentProps) {

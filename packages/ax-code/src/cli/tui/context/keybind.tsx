@@ -1,9 +1,10 @@
+import { storePath } from "@solidjs/signals"
 import { createMemo, onCleanup } from "solid-js"
 import { Keybind } from "@/util/keybind"
 import { pipe, mapValues } from "remeda"
 import type { TuiConfig } from "@/config/tui"
 import type { ParsedKey, Renderable } from "ax-tui"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import { useKeyboard, useRenderer } from "ax-tui/solid"
 import { createSimpleContext } from "./helper"
 import { useTuiConfig } from "./tui-config"
@@ -34,7 +35,7 @@ export const { use: useKeybind, provider: KeybindProvider } = createSimpleContex
     function leader(active: boolean) {
       if (disposed) return
       if (active) {
-        setStore("leader", true)
+        setStore(storePath("leader", true))
         focus = renderer.currentFocusedRenderable
         blurRenderable(focus, { name: "keybind-leader-blur-focus" })
         cancelLeaderTimeout?.()
@@ -56,7 +57,7 @@ export const { use: useKeybind, provider: KeybindProvider } = createSimpleContex
       if (focus && !renderer.currentFocusedRenderable) {
         focusRenderable(focus, { name: "keybind-leader-restore-focus" })
       }
-      setStore("leader", false)
+      setStore(storePath("leader", false))
     }
 
     function parse(evt: ParsedKey): Keybind.Info {

@@ -48,7 +48,7 @@ export function buildBody(version: string, section: string): string {
     "## Install",
     "",
     "```sh",
-    `pnpm add @defai-digital/ax-tui@${version} solid-js@1.9.17 web-tree-sitter@0.25.10`,
+    `pnpm add @defai-digital/ax-tui@${version} solid-js@2.0.5 web-tree-sitter@0.25.10`,
     "```",
     "",
     "The platform libraries are listed as release assets above; each platform also ships a matching `-LICENSE` file.",

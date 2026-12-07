@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { useSync } from "@tui/context/sync"
 import { useDialog } from "../../ui/dialog"
@@ -12,7 +12,7 @@ export function DialogDre(props: { sessionID: string }) {
   const dialog = useDialog()
   const sync = useSync()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

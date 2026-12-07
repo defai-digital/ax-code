@@ -13,7 +13,7 @@ const supportsFfi = spawnSync(process.execPath, ["--experimental-ffi", "-e", "re
 test.skipIf(!supportsFfi)("application hooks and image props stop with their Solid owner", async () => {
   await runSolidScenario(`
 import assert from "node:assert/strict"
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onSettled, Show } from "solid-js"
 import { testRender, useCommands, useCommandPalette, useFocusManager } from "@defai-digital/ax-tui/solid"
 import { getCommandRegistry, getFocusManager } from "@defai-digital/ax-tui"
 
@@ -25,7 +25,7 @@ function Controls() {
   palettes = useCommandPalette()
   focus = useFocusManager()
   commands.register({ id: "owned", title: "Owned command", run() {} })
-  onMount(() => focus.registerScope(input.parent))
+  onSettled(() => focus.registerScope(input.parent))
   return <box width="100%" height="100%">
     <input ref={node => input = node} value="Field" />
     <image ref={node => image = node} source={pixels()} width={6} height={3} protocol="blocks" />
@@ -142,10 +142,8 @@ await assert.rejects(
   },
 )
 
-test.skipIf(!supportsFfi)(
-  "layout style subkeys removed from a later style object restore their defaults",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("layout style subkeys removed from a later style object restore their defaults", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
 import { createSignal } from "solid-js"
 import { testRender } from "@defai-digital/ax-tui/solid"
@@ -177,8 +175,7 @@ try {
   setup.renderer.destroy()
 }
 `)
-  },
-)
+})
 
 test.skipIf(!supportsFfi)("spread props that disappear are unset instead of sticking", async () => {
   await runSolidScenario(`
@@ -211,10 +208,127 @@ try {
 `)
 })
 
-test.skipIf(!supportsFfi)(
-  "changing id after insertion does not desync removal into a ghost node",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("multi-source spreads preserve reactive props from every source", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createSignal } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+let boxRef
+let childRef
+const [visible, setVisible] = createSignal(false)
+const [extra, setExtra] = createSignal({ zIndex: 3, title: "first" })
+const setup = await testRender(() => <box ref={boxRef} visible={visible()} {...extra()}><text ref={r => childRef = r}>{extra().title}</text></box>, {
+  width: 20,
+  height: 2,
+  useKittyKeyboard: null,
+})
+try {
+  await setup.renderOnce()
+  assert.equal(boxRef.visible, false)
+  assert.equal(boxRef.zIndex, 3)
+  assert.equal(boxRef.title, "first")
+  const initialChild = childRef
+
+  setVisible(true)
+  setExtra({ zIndex: 5, title: "next" })
+  await setup.flush()
+  await setup.renderOnce()
+  assert.equal(boxRef.visible, true)
+  assert.equal(boxRef.zIndex, 5)
+  assert.equal(boxRef.title, "next")
+  assert.equal(childRef, initialChild)
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("For renders items appended after the initial empty list", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createStore, flush, For, reconcile } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+const [items, setItems] = createStore([])
+const setup = await testRender(() => <For each={items}>{item => <text>{item}</text>}</For>, { width: 20, height: 2, useKittyKeyboard: null })
+try {
+  await setup.renderOnce()
+  setItems(() => ["user", "assistant"])
+  flush()
+  await setup.flush()
+  await setup.renderOnce()
+  assert(setup.captureCharFrame().includes("user"))
+  assert(setup.captureCharFrame().includes("assistant"))
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("dynamic text updates populate an initially empty text node", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createSignal, flush, Show } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+const [text, setText] = createSignal("")
+const setup = await testRender(() => <Show when={true}><text>{text()}</text></Show>, { width: 20, height: 1, useKittyKeyboard: null })
+try {
+  await setup.renderOnce()
+  setText("session")
+  flush()
+  await setup.flush()
+  await setup.renderOnce()
+  assert(setup.captureCharFrame().includes("session"))
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("Show replaces the active branch without retaining stale nodes", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createStore, flush, Show } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+function Home() {
+  return <box ref={homeRef}><text>home</text></box>
+}
+function Session() {
+  return <Show when={true}><box ref={sessionRef}><text>session</text></box></Show>
+}
+const [route, setRoute] = createStore({ type: "home" })
+let homeRef
+let sessionRef
+const setup = await testRender(() => (
+  <>
+    <Show when={route.type === "home"}><Home /></Show>
+    <Show when={route.type === "session"}><Session /></Show>
+  </>
+), { width: 20, height: 2, useKittyKeyboard: null })
+try {
+  flush()
+  await setup.renderOnce()
+  assert(setup.captureCharFrame().includes("home"))
+  assert(homeRef)
+  assert.equal(sessionRef, undefined)
+  setRoute(() => ({ type: "session" }))
+  flush()
+  await setup.flush()
+  await setup.renderOnce()
+  assert(setup.captureCharFrame().includes("session"))
+  assert(!setup.captureCharFrame().includes("home"))
+  assert(sessionRef)
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("changing id after insertion does not desync removal into a ghost node", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
 import { createSignal, Show } from "solid-js"
 import { testRender } from "@defai-digital/ax-tui/solid"
@@ -250,8 +364,7 @@ try {
   setup.renderer.destroy()
 }
 `)
-  },
-)
+})
 
 test.skipIf(!supportsFfi)("unmounting a Portal destroys its container subtree", async () => {
   await runSolidScenario(`
@@ -286,7 +399,6 @@ try {
 }
 `)
 })
-
 
 test.skipIf(!supportsFfi)("moving a Portal to a new mount keeps its content alive", async () => {
   await runSolidScenario(`
@@ -571,6 +683,66 @@ try {
   await setup.renderOnce()
   const line = setup.captureCharFrame().trim().split("\\n")[0]
   assert.equal(line, "hdrXAB", "anchored insert crossed the raw string child: " + line)
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("compiled and spread ref arrays accept optional entries", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+const compiled = []
+const spread = []
+const setup = await testRender(
+  () => <box>
+    <box ref={[undefined, [node => compiled.push(node)]]} />
+    <box {...{ ref: [[node => spread.push(node)], undefined] }} />
+  </box>,
+  { width: 20, height: 2, useKittyKeyboard: null },
+)
+try {
+  await setup.renderOnce()
+  const parent = setup.renderer.root.getChildren()[0]
+  const [first, second] = parent.getChildren()
+  assert.deepEqual(compiled, [first])
+  assert.deepEqual(spread, [second])
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})
+
+test.skipIf(!supportsFfi)("nested elements keep their initial id when compiled with a spread", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createSignal, Show } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+const [visible, setVisible] = createSignal(true)
+const [props, setProps] = createSignal({ zIndex: 1 })
+let parent
+const setup = await testRender(
+  () => <box><Show when={visible()}><box ref={node => parent = node}>
+    <box id="named-child" {...props()} />
+  </box></Show></box>,
+  { width: 20, height: 2, useKittyKeyboard: null },
+)
+try {
+  await setup.flush()
+  const child = parent.getChildren()[0]
+  assert.equal(child.id, "named-child")
+  assert.ok(parent.getRenderable("named-child") === child, "initial id was not registered")
+  setProps({ zIndex: 2, id: "changed-id" })
+  await setup.flush()
+  assert.equal(child.id, "named-child", "id changed after mounting")
+  assert.ok(parent.getRenderable("named-child") === child, "update replaced the registered child")
+  assert.equal(parent.getRenderable("changed-id"), undefined)
+  setVisible(false)
+  await setup.flush()
+  assert.ok(child.isDestroyed)
 } finally {
   setup.renderer.destroy()
 }

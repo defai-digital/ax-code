@@ -1,5 +1,5 @@
 import { english, type Translate } from "@tui/i18n"
-import { batch, type Accessor, type Setter } from "solid-js"
+import { type Accessor, type Setter } from "solid-js"
 import type { CliRenderer, ScrollBoxRenderable } from "ax-tui"
 import type { DialogContext } from "@tui/ui/dialog"
 import { Clipboard } from "../../util/clipboard"
@@ -487,11 +487,11 @@ export function displayCommands(input: {
         aliases: ["toggle-sidebar"],
       },
       onSelect: (dialog: DialogContext) => {
-        batch(() => {
+        ;(() => {
           const visible = input.sidebarVisible()
           input.setSidebar(() => (visible ? "hide" : "auto"))
           input.setSidebarOpen(!visible)
-        })
+        })()
         dialog.clear()
       },
     },

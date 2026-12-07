@@ -1,7 +1,7 @@
 import type { FilePart } from "@ax-code/sdk/v2"
 import { MouseButton, type RGBA } from "ax-tui"
 import { useRenderer } from "ax-tui/solid"
-import type { JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
 import { isImagePreviewCandidate } from "./image-preview-source"
 
 export function ImagePreviewLink(props: {

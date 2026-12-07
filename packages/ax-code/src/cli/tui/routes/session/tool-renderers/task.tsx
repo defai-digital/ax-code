@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on } from "solid-js"
+import { createEffect, createMemo } from "solid-js"
 import { useRoute } from "@tui/context/route"
 import { useSync } from "@tui/context/sync"
 import { useLocal } from "@tui/context/local"
@@ -18,16 +18,14 @@ export function Task(props: ToolProps<typeof TaskTool>) {
   const sync = useSync()
 
   createEffect(
-    on(
-      () => props.metadata.sessionId,
-      (id) => {
-        if (id && !sync.data.message[id]?.length) {
-          void sync.session.sync(id).catch((error) => {
-            log.warn("task child session preview sync failed", { error, sessionID: id })
-          })
-        }
-      },
-    ),
+    () => props.metadata.sessionId,
+    (id) => {
+      if (id && !sync.data.message[id]?.length) {
+        void sync.session.sync(id).catch((error) => {
+          log.warn("task child session preview sync failed", { error, sessionID: id })
+        })
+      }
+    },
   )
 
   const messages = createMemo(() => sync.data.message[props.metadata.sessionId ?? ""] ?? [])

@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { onMount } from "solid-js"
+import { flush, onSettled } from "solid-js"
 import { useKV } from "@tui/context/kv"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect } from "@tui/ui/dialog-select"
@@ -16,7 +16,7 @@ function DialogChromeWidth(props: { title: string; kvKey: string; fallback: Chro
 
   const kv = useKV()
   const dialog = useDialog()
-  onMount(() => dialog.setSize("medium"))
+  onSettled(() => dialog.setSize("medium"))
   return (
     <DialogSelect
       title={props.title}
@@ -26,6 +26,7 @@ function DialogChromeWidth(props: { title: string; kvKey: string; fallback: Chro
       onSelect={(option) => {
         kv.set(props.kvKey, chromeWidth(option.value, props.fallback))
         dialog.clear()
+        flush()
       }}
     />
   )

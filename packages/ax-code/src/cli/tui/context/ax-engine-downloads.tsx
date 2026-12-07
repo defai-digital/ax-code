@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onSettled } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { useSDK } from "./sdk"
 import { useToast } from "../ui/toast"
@@ -109,7 +109,7 @@ export const { provider: AxEngineDownloadsProvider, use: useAxEngineDownloads } 
       else stopPolling()
     }
 
-    onMount(() => void poll())
+    onSettled(() => void poll())
     onCleanup(() => {
       disposed = true
       stopPolling()

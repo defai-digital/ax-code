@@ -49,14 +49,16 @@ export function DialogModel(props: { providerID?: string }) {
   // Fetched once per dialog open; probe failure degrades to no annotations.
   const [axEngineAnnotations, setAxEngineAnnotations] = createSignal<ReadonlyMap<string, string>>(new Map())
   let axEngineAnnotationsRequested = false
-  createEffect(() => {
-    if (axEngineAnnotationsRequested) return
-    if (!sync.data.provider.some((provider) => provider.id === AX_ENGINE_PROVIDER_ID)) return
-    axEngineAnnotationsRequested = true
-    void fetchAxEngineModelAnnotations(sdk)
-      .then(setAxEngineAnnotations)
-      .catch(() => undefined)
-  })
+  createEffect(
+    () => sync.data.provider.some((provider) => provider.id === AX_ENGINE_PROVIDER_ID),
+    (available) => {
+      if (axEngineAnnotationsRequested || !available) return
+      axEngineAnnotationsRequested = true
+      void fetchAxEngineModelAnnotations(sdk)
+        .then(setAxEngineAnnotations)
+        .catch(() => undefined)
+    },
+  )
 
   function axEngineAnnotation(providerID: string, modelID: string) {
     if (providerID !== AX_ENGINE_PROVIDER_ID) return undefined

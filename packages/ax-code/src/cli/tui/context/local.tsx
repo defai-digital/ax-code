@@ -1,6 +1,7 @@
-import { createStore, reconcile } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { createStore, reconcile } from "solid-js"
 import { toggleMcpServer } from "./mcp-toggle"
-import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { useTheme } from "@tui/context/theme"
 import path from "path"
@@ -101,7 +102,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         },
         set(name: string) {
           if (agents().length === 0) {
-            setAgentStore("current", name)
+            setAgentStore(storePath("current", name))
             return
           }
           if (!agents().some((x) => x.name === name))
@@ -110,15 +111,15 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               message: `Agent not found: ${name}`,
               duration: 3000,
             })
-          setAgentStore("current", name)
+          setAgentStore(storePath("current", name))
         },
         resetToDefault() {
           const name = defaultVisibleAgentName(agents(), sync.data.config.default_agent)
           if (!name) return
-          setAgentStore("current", name)
+          setAgentStore(storePath("current", name))
         },
         move(direction: 1 | -1) {
-          batch(() => {
+          ;(() => {
             const list = coreAgents()
             if (list.length === 0) return
             // Use the resolved current name so cycling stays in sync with what
@@ -130,8 +131,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             if (next < 0) next = list.length - 1
             if (next >= list.length) next = 0
             const value = list[next]
-            setAgentStore("current", value.name)
-          })
+            setAgentStore(storePath("current", value.name))
+          })()
         },
         color(name: string) {
           const index = visibleAgents().findIndex((x) => x.name === name)
@@ -189,7 +190,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
 
       function rememberRecentModel(model: ProviderModelKeyInput) {
-        setModelStore("recent", rememberRecentModelEntry(modelStore.recent, model))
+        setModelStore(storePath("recent", rememberRecentModelEntry(modelStore.recent, model)))
       }
 
       function activeSessionID() {
@@ -216,7 +217,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         )
         if (applied.sessions !== sessionModels()) setSessionModels(applied.sessions)
         if (applied.global !== modelStore.model) {
-          setModelStore("model", solidStoreRecordPatch(modelStore.model, applied.global))
+          setModelStore(storePath("model", solidStoreRecordPatch(modelStore.model, applied.global)))
         }
       }
 
@@ -288,14 +289,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             }
             return
           }
-          setModelStore("model", normalizeModelOverrides(result.value?.model))
+          setModelStore(storePath("model", normalizeModelOverrides(result.value?.model)))
           setSessionModels(normalizeSessionModelPreferences(result.value?.session))
-          setModelStore("recent", normalizeRecentModels(result.value?.recent))
-          setModelStore("favorite", providerModelList(result.value?.favorite))
-          setModelStore("variant", normalizeModelVariantStore(result.value?.variant))
+          setModelStore(storePath("recent", normalizeRecentModels(result.value?.recent)))
+          setModelStore(storePath("favorite", providerModelList(result.value?.favorite)))
+          setModelStore(storePath("variant", normalizeModelVariantStore(result.value?.variant)))
         })
         .finally(() => {
-          setModelStore("ready", true)
+          setModelStore(storePath("ready", true))
           if (state.pending) save()
         })
 
@@ -321,16 +322,19 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       // user already changed the model, `setUserModel` cleared the signal and
       // there is nothing to record.
       let startupModelRemembered = false
-      createEffect(() => {
-        if (startupModelRemembered || !modelStore.ready) return
-        startupModelRemembered = true
-        untrack(() => {
-          const startup = startupModel()
-          if (!startup) return
-          rememberRecentModel(startup)
-          save()
-        })
-      })
+      createEffect(
+        () => modelStore.ready,
+        (ready) => {
+          if (startupModelRemembered || !ready) return
+          startupModelRemembered = true
+          untrack(() => {
+            const startup = startupModel()
+            if (!startup) return
+            rememberRecentModel(startup)
+            save()
+          })
+        },
+      )
 
       const fallbackModel = createMemo(() => {
         const configured = parseConfiguredModel(sync.data.config.model, Provider.parseModel)
@@ -367,49 +371,55 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       // briefly disconnected) must not eat the user's pick. Only structurally
       // malformed entries, duplicates, and variants that resolve invalid are
       // pruned here.
-      createEffect(() => {
-        if (!sync.data.provider_loaded) return
-        const pruned = pruneModelPreferences(
-          {
-            model: modelStore.model,
-            recent: modelStore.recent,
-            favorite: modelStore.favorite,
-            variant: modelStore.variant,
-          },
-          (model) => (modelPreferenceStatus(model) === "valid" ? "valid" : "unknown"),
-          variantPreferenceStatus,
-        )
-        const prunedSessions = pruneSessionModelPreferences(sessionModels(), (model) =>
-          modelPreferenceStatus(model) === "valid" ? "valid" : "unknown",
-        )
-        if (pruned.changed || prunedSessions.changed) {
-          for (const agentName of Object.keys(modelStore.model)) {
-            if (Object.hasOwn(pruned.model, agentName)) continue
-            const storedModel = modelStore.model[agentName]
-            log.info("dropping unusable model override after providers loaded", {
-              agentName,
-              providerID: storedModel?.providerID,
-              modelID: storedModel?.modelID,
+      createEffect(
+        () => ({
+          loaded: sync.data.provider_loaded,
+          providers: sync.data.provider,
+          model: modelStore.model,
+          recent: modelStore.recent,
+          favorite: modelStore.favorite,
+          variant: modelStore.variant,
+          sessions: sessionModels(),
+        }),
+        ({ loaded, model, recent, favorite, variant, sessions }) => {
+          if (!loaded) return
+          const pruned = pruneModelPreferences(
+            { model, recent, favorite, variant },
+            (model) => (modelPreferenceStatus(model) === "valid" ? "valid" : "unknown"),
+            variantPreferenceStatus,
+          )
+          const prunedSessions = pruneSessionModelPreferences(sessions, (model) =>
+            modelPreferenceStatus(model) === "valid" ? "valid" : "unknown",
+          )
+          if (pruned.changed || prunedSessions.changed) {
+            for (const agentName of Object.keys(model)) {
+              if (Object.hasOwn(pruned.model, agentName)) continue
+              const storedModel = model[agentName]
+              log.info("dropping unusable model override after providers loaded", {
+                agentName,
+                providerID: storedModel?.providerID,
+                modelID: storedModel?.modelID,
+              })
+            }
+            log.info("pruned stored model preferences after providers loaded", {
+              modelBefore: Object.keys(model).length,
+              modelAfter: Object.keys(pruned.model).length,
+              recentBefore: recent.length,
+              recentAfter: pruned.recent.length,
+              favoriteBefore: favorite.length,
+              favoriteAfter: pruned.favorite.length,
+              sessionBefore: Object.keys(sessions).length,
+              sessionAfter: Object.keys(prunedSessions.value).length,
             })
+            setModelStore(storePath("model", solidStoreRecordPatch(model, pruned.model)))
+            setSessionModels(prunedSessions.value)
+            setModelStore(storePath("recent", pruned.recent))
+            setModelStore(storePath("favorite", pruned.favorite))
+            setModelStore(storePath("variant", solidStoreRecordPatch(variant, pruned.variant)))
+            save()
           }
-          log.info("pruned stored model preferences after providers loaded", {
-            modelBefore: Object.keys(modelStore.model).length,
-            modelAfter: Object.keys(pruned.model).length,
-            recentBefore: modelStore.recent.length,
-            recentAfter: pruned.recent.length,
-            favoriteBefore: modelStore.favorite.length,
-            favoriteAfter: pruned.favorite.length,
-            sessionBefore: Object.keys(sessionModels()).length,
-            sessionAfter: Object.keys(prunedSessions.value).length,
-          })
-          setModelStore("model", solidStoreRecordPatch(modelStore.model, pruned.model))
-          setSessionModels(prunedSessions.value)
-          setModelStore("recent", pruned.recent)
-          setModelStore("favorite", pruned.favorite)
-          setModelStore("variant", solidStoreRecordPatch(modelStore.variant, pruned.variant))
-          save()
-        }
-      })
+        },
+      )
 
       return {
         current: currentModel,
@@ -483,7 +493,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           save()
         },
         set(model: { providerID: string; modelID: string }, options?: { recent?: boolean }) {
-          batch(() => {
+          ;(() => {
             const currentAgentName = agent.current().name
             // When providers haven't loaded yet, skip validation but still persist
             // the selection so the user's choice is remembered after startup.
@@ -512,7 +522,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               rememberRecentModel(resolved)
             }
             save()
-          })
+          })()
         },
         session: {
           set(sessionID: string, model: ProviderModelKeyInput, agentName?: string) {
@@ -524,7 +534,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           },
         },
         toggleFavorite(model: { providerID: string; modelID: string }) {
-          batch(() => {
+          ;(() => {
             if (!isModelValid(model)) {
               toast.show({
                 message: `Model ${providerModelKey(model)} is not valid`,
@@ -537,9 +547,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             const next = exists
               ? modelStore.favorite.filter((x) => !providerModelEquals(x, model))
               : [model, ...modelStore.favorite]
-            setModelStore("favorite", next.map(modelIdentity))
+            setModelStore(storePath("favorite", next.map(modelIdentity)))
             save()
-          })
+          })()
         },
         variant: {
           current() {
@@ -561,7 +571,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             const m = currentModel()
             if (!m) return
             const key = providerModelKey(m)
-            setModelStore("variant", key, value)
+            setModelStore(storePath("variant", key, value))
             save()
           },
           cycle(): string | undefined {
@@ -601,7 +611,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           disconnect: () => sdk.client.mcp.disconnect({ name }),
           refresh: async () => {
             const result = await sdk.client.mcp.status()
-            if (result.data) sync.set("mcp", reconcile(result.data as typeof sync.data.mcp))
+            if (result.data)
+              sync.set(($store) => {
+                reconcile(result.data as typeof sync.data.mcp)($store["mcp"])
+              })
           },
         })
       },
@@ -653,10 +666,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             })
             return
           }
-          if (Array.isArray(result.value?.pinned)) setSessionStore("pinned", result.value.pinned)
+          if (Array.isArray(result.value?.pinned)) setSessionStore(storePath("pinned", result.value.pinned))
         })
         .finally(() => {
-          setSessionStore("ready", true)
+          setSessionStore(storePath("ready", true))
           if (state.pending) save()
         })
 
@@ -678,14 +691,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           return sessionStore.pinned.includes(id)
         },
         togglePin(sessionID: string) {
-          batch(() => {
+          ;(() => {
             const exists = sessionStore.pinned.includes(sessionID)
             const next = exists
               ? sessionStore.pinned.filter((x) => x !== sessionID)
               : [...sessionStore.pinned, sessionID]
-            setSessionStore("pinned", next)
+            setSessionStore(storePath("pinned", next))
             save()
-          })
+          })()
         },
         quickSwitch(slot: number) {
           const target = slots()[slot - 1]
@@ -702,26 +715,30 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     // override slot is left to explicit user picks: a seeded copy of the pin
     // would keep shadowing the config after the pin changes.
     let warnedAgentModel: string | undefined
-    createEffect(() => {
-      const value = agent.current()
-      if (!value.model) return
-      // Agents can land before providers during bootstrap; validating against
-      // an empty provider list would toast a false "not valid" warning.
-      if (!sync.data.provider_loaded) return
-      const status = modelPreferenceStatus(value.model)
-      if (status === "unknown") return
-      if (status === "valid" || resolvePin(value.model)) return
-      // Dedupe: the provider store rewrites re-run this effect; only warn
-      // once per agent+model combination.
-      const warnKey = `${value.name}:${value.model.providerID}/${value.model.modelID}`
-      if (warnedAgentModel === warnKey) return
-      warnedAgentModel = warnKey
-      toast.show({
-        variant: "warning",
-        message: `Agent ${value.name}'s configured model ${value.model.providerID}/${value.model.modelID} is not valid`,
-        duration: 3000,
-      })
-    })
+    createEffect(
+      () => {
+        const value = agent.current()
+        return {
+          value,
+          loaded: sync.data.provider_loaded,
+          status: value.model ? modelPreferenceStatus(value.model) : undefined,
+          pin: value.model ? resolvePin(value.model) : undefined,
+        }
+      },
+      ({ value, loaded, status, pin }) => {
+        if (!value.model || !loaded || status === "unknown" || status === "valid" || pin) return
+        // Dedupe: the provider store rewrites re-run this effect; only warn
+        // once per agent+model combination.
+        const warnKey = `${value.name}:${value.model.providerID}/${value.model.modelID}`
+        if (warnedAgentModel === warnKey) return
+        warnedAgentModel = warnKey
+        toast.show({
+          variant: "warning",
+          message: `Agent ${value.name}'s configured model ${value.model.providerID}/${value.model.modelID} is not valid`,
+          duration: 3000,
+        })
+      },
+    )
 
     const result = {
       model,

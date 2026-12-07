@@ -1,6 +1,6 @@
 import { useLanguage } from "@tui/context/language"
 import type { BoxRenderable, ScrollBoxRenderable } from "ax-tui"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Setter } from "solid-js"
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show, type Setter } from "solid-js"
 import { useKV } from "@tui/context/kv"
 import { NAVIGATION_WIDTH_DEFAULT, chromeWidth } from "../chrome-width"
 import { navigationRailInnerWidth } from "../navigation/navigation-layout"
@@ -47,7 +47,10 @@ export function SessionNavigation(props: {
   const command = useCommandDialog()
   const { theme } = useTheme()
   const expanded = () => props.expanded
-  const setExpanded = (value: Parameters<Setter<ReadonlySet<string>>>[0]) => props.setExpanded(value)
+  const setExpanded = (value: Parameters<Setter<ReadonlySet<string>>>[0]) => {
+    props.setExpanded(value)
+    flush()
+  }
   const directory = () => sdk.directory ?? sync.data.path.directory
   const current = () => (route.data.type === "session" ? route.data.sessionID : undefined)
   const sessions = createMemo(() => sync.data.session.filter((session) => session.directory === directory()))
@@ -126,12 +129,10 @@ export function SessionNavigation(props: {
     )
   }
   onCleanup(() => stopReveal())
-  createEffect(() => {
-    current()
-    rowIdentity()
-    props.width
-    revealCurrent()
-  })
+  createEffect(
+    () => [current(), rowIdentity(), props.width] as const,
+    () => revealCurrent(),
+  )
 
   return (
     <box

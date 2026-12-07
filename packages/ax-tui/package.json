@@ -129,6 +129,11 @@
       "types": "./solid/components.d.ts",
       "import": "./solid/components.js"
     },
+    "./solid/runtime": {
+      "types": "./solid/runtime.d.ts",
+      "import": "./solid/runtime.js",
+      "default": "./solid/runtime.js"
+    },
     "./solid/jsx-runtime": {
       "types": "./solid/jsx-runtime.d.ts",
       "import": "./solid/jsx-runtime.js",
@@ -194,8 +199,8 @@
   "dependencies": {
     "@babel/core": "7.29.7",
     "@babel/preset-typescript": "7.29.7",
+    "@solidjs/babel-plugin": "2.0.4",
     "babel-plugin-module-resolver": "5.0.3",
-    "babel-preset-solid": "1.9.16",
     "bun-ffi-structs": "0.2.4",
     "diff": "9.0.0",
     "entities": "7.0.1",
@@ -216,7 +221,8 @@
     "vitest": "4.1.12"
   },
   "peerDependencies": {
-    "solid-js": "1.9.17",
+    "@solidjs/signals": "2.0.5",
+    "solid-js": "2.0.5",
     "web-tree-sitter": "0.25.10"
   },
   "repository": {

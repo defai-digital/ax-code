@@ -42,7 +42,7 @@ describe("script.tui-dist", () => {
         "@babel/core": "7.29.6",
         "@babel/preset-typescript": "7.27.1",
         "babel-plugin-module-resolver": "5.0.2",
-        "babel-preset-solid": "1.9.12",
+        "@solidjs/babel-plugin": "2.0.4",
         "babel-runtime-helper": "1.0.0",
         entities: "7.0.1",
         "s-js": "^0.4.9",
@@ -63,7 +63,7 @@ describe("script.tui-dist", () => {
       "spinner/dist/index.js",
     ])
     const catalog: Record<string, string> = {
-      "solid-js": "1.9.12",
+      "solid-js": "2.0.5",
       "strip-ansi": "7.1.2",
     }
     const manifest = toTuiDistPackageJson(
@@ -91,7 +91,7 @@ describe("script.tui-dist", () => {
       main: "index.js",
       module: "index.js",
       dependencies: { entities: "7.0.1", "strip-ansi": "7.1.2" },
-      peerDependencies: { "solid-js": "1.9.12" },
+      peerDependencies: { "solid-js": "2.0.5" },
       exports: {
         ".": { import: "./index.js" },
         "./solid": { import: "./solid/index.js" },

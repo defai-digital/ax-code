@@ -1,4 +1,4 @@
-import { onCleanup, onMount, createMemo, createSignal, For, Show } from "solid-js"
+import { onCleanup, onSettled, createMemo, createSignal, For, Show } from "solid-js"
 import { TextAttributes, type ScrollBoxRenderable } from "ax-tui"
 import { useKeyboard } from "ax-tui/solid"
 import { useTheme } from "@tui/context/theme"
@@ -33,7 +33,7 @@ export function DialogActivityDetail(props: {
   })
   let scroll: ScrollBoxRenderable | undefined
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
   onCleanup(

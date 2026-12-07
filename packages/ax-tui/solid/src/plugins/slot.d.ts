@@ -1,5 +1,5 @@
 import { SlotRegistry, type CliRenderer, type Plugin, type PluginContext, type PluginErrorEvent, type SlotMode, type SlotRegistryOptions } from "@defai-digital/ax-tui";
-import { type JSX } from "solid-js";
+import type { JSX } from "../../jsx-runtime.js";
 export type { SlotMode };
 type SlotMap = Record<string, object>;
 export type SolidPlugin<TSlots extends SlotMap, TContext extends PluginContext = PluginContext> = Plugin<JSX.Element, TSlots, TContext>;

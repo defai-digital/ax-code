@@ -1,4 +1,5 @@
-import type { Accessor, JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
+import type { Accessor } from "solid-js"
 import type { PromptInfo } from "./history"
 
 export type PromptProps = {

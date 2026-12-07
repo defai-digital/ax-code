@@ -49,7 +49,7 @@ catalog:
   "smol-toml": "1.9.1"
   "strip-ansi": "7.2.0"
   # Match the published ax-tui dependency so both share one reactive runtime.
-  "solid-js": "1.9.17"
+  "solid-js": "2.0.5"
   "typescript": "npm:@typescript/typescript6@6.0.2"
   "ulid": "3.0.2"
   "vitest": "4.1.12"
@@ -67,7 +67,8 @@ overrides:
   "vite@>=8.0.0 <8.1.6": "8.1.6"
   "@ai-sdk/provider-utils@>=4.0.0 <4.0.33": "4.0.33"
   "serialize-javascript": ">=7.0.5"
-  "seroval": ">=1.6.11"
+  "seroval": ">=1.8.6"
+  "seroval-plugins": ">=1.8.1"
   "source-map-js@<1.2.2": "1.2.2"
   "diff@<8.0.3": "8.0.3"
   "undici@<6.29.1": "6.29.1"

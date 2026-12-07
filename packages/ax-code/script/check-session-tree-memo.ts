@@ -3,8 +3,7 @@
 // (splice insert/remove, parentID writes) and must NOT rebuild on title or
 // timestamp writes. This needs the reactive solid-js build, which vitest's
 // deterministic lane does not resolve, so it runs as a check script.
-import { createMemo, createRoot } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createMemo, createRoot, createStore, flush } from "solid-js"
 import { createSessionTreeIndex } from "../src/cli/tui/util/session-tree"
 
 type Row = { id: string; parentID?: string; title: string; time: { updated: number } }
@@ -30,26 +29,30 @@ createRoot((dispose) => {
   const subtree = (id: string) => [...tree().subtree(id)].sort().join(",")
   if (subtree("root") !== "child,root" || count() !== 1) fail(`initial build: ${subtree("root")} builds=${count()}`)
 
-  setStore(
-    produce((draft) => {
-      draft.session[1]!.title = "Renamed"
-      draft.session[0]!.time.updated = 2
-    }),
-  )
+  setStore((draft) => {
+    draft.session[1]!.title = "Renamed"
+    draft.session[0]!.time.updated = 2
+  })
+  flush()
   tree()
   if (count() !== 1) fail(`title/time write rebuilt the index (builds=${count()})`)
 
-  setStore(
-    produce((draft) =>
-      draft.session.splice(2, 0, { id: "grandchild", parentID: "child", title: "G", time: { updated: 3 } }),
-    ),
-  )
+  setStore((draft) => {
+    draft.session.splice(2, 0, { id: "grandchild", parentID: "child", title: "G", time: { updated: 3 } })
+  })
+  flush()
   if (subtree("root") !== "child,grandchild,root" || count() !== 2) fail(`insert: ${subtree("root")} builds=${count()}`)
 
-  setStore(produce((draft) => void (draft.session[2]!.parentID = "root")))
+  setStore((draft) => {
+    draft.session[2]!.parentID = "root"
+  })
+  flush()
   if (subtree("child") !== "child" || count() !== 3) fail(`parentID write: ${subtree("child")} builds=${count()}`)
 
-  setStore(produce((draft) => void draft.session.splice(1, 1)))
+  setStore((draft) => {
+    draft.session.splice(1, 1)
+  })
+  flush()
   if (subtree("root") !== "grandchild,root" || count() !== 4) fail(`remove: ${subtree("root")} builds=${count()}`)
 
   dispose()

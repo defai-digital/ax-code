@@ -1,4 +1,4 @@
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import { useRoute } from "@tui/context/route"
@@ -24,7 +24,7 @@ export function DialogAttention() {
       description: request.kind === "approval" ? "Approval needed" : "Question pending",
     })),
   )
-  onMount(() => dialog.setSize("large"))
+  onSettled(() => dialog.setSize("large"))
   return (
     <DialogSelect
       title={sdk.sseConnected ? "Pending requests - known workspaces" : "Pending requests - known workspaces (cached)"}

@@ -312,7 +312,7 @@ restoration. Scope destruction removes registration automatically.
 
 Solid's `useFocusManager()` has the same navigation and registration methods;
 owner cleanup removes only its own scopes. Register after the scope's children
-exist, for example in `onMount`.
+exist, for example in `onSettled`.
 
 ### Commands and command palette
 

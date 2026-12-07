@@ -13,8 +13,7 @@ import {
   type RuntimeModuleEntry,
   type RuntimePluginRewriteOptions,
 } from "@defai-digital/ax-tui/runtime-plugin"
-import * as solidJsRuntime from "solid-js"
-import * as solidJsStoreRuntime from "solid-js/store"
+import * as solidJsRuntime from "../runtime.js"
 import * as solidRuntime from "@defai-digital/ax-tui/solid"
 import { ensureSolidTransformPlugin } from "./solid-plugin.js"
 
@@ -40,7 +39,6 @@ const defaultRuntimeModules: Record<string, RuntimeModuleEntry> = {
   "ax-tui/solid": solidRuntime as Record<string, unknown>,
   "@defai-digital/ax-tui/solid": solidRuntime as Record<string, unknown>,
   "solid-js": solidJsRuntime as Record<string, unknown>,
-  "solid-js/store": solidJsStoreRuntime as Record<string, unknown>,
 }
 
 function normalizeRewriteKey(rewrite: RuntimePluginRewriteOptions | undefined): string {

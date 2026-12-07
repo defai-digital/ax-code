@@ -9,10 +9,7 @@ import { DialogMessage } from "../../../src/cli/tui/routes/session/dialog-messag
 import { DialogTimeline } from "../../../src/cli/tui/routes/session/dialog-timeline"
 import { timelineEntries } from "../../../src/cli/tui/routes/session/timeline-messages"
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 
 const mocked = vi.hoisted(() => ({
   directory: "/project",

@@ -34,13 +34,14 @@ type PromptComposer = {
 type PromptCommandStore = {
   prompt: PromptInfo
   mode: "normal" | "shell"
+  extmarkToPartIndex: Map<number, number>
 }
 
 export type PromptCommandsInput = {
   t?: Translate
   input: () => PromptComposer
   store: PromptCommandStore
-  setStore: (...args: any[]) => void
+  setStore: (update: (draft: PromptCommandStore) => void) => void
   setExpandedPastes: (value: Set<number>) => void
   submit: () => void
   pasteClipboardImage: () => Promise<unknown>
@@ -105,11 +106,10 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
       onSelect: (dialog) => {
         composer().extmarks.clear()
         composer().clear()
-        setStore("prompt", {
-          input: "",
-          parts: [],
+        setStore((draft) => {
+          draft.prompt = { input: "", parts: [] }
+          draft.extmarkToPartIndex = new Map()
         })
-        setStore("extmarkToPartIndex", new Map())
         setExpandedPastes(new Set<number>())
         dialog.clear()
       },
@@ -156,7 +156,9 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
       onSelect: (dialog) => {
         if (autocompleteVisible()) return
         if (!composer().focused) return
-        setStore("mode", "normal")
+        setStore((draft) => {
+          draft.mode = "normal"
+        })
         dialog.clear()
       },
     },
@@ -372,11 +374,9 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
         // such that the virtual text moves around or is deleted
         const updatedNonTextParts = relocatePromptPartsAfterEditor(nonTextParts, content)
 
-        setStore("prompt", {
-          input: content,
-          // keep only the non-text parts because the text parts were
-          // already expanded inline
-          parts: updatedNonTextParts,
+        // The text parts are already expanded inline.
+        setStore((draft) => {
+          draft.prompt = { input: content, parts: updatedNonTextParts }
         })
         restoreExtmarksFromParts(updatedNonTextParts)
         composer().cursorOffset = endDisplayOffset(content)
@@ -409,9 +409,8 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
               <DialogSkill
                 onSelect={(skill) => {
                   composer().setText(`/${skill} `)
-                  setStore("prompt", {
-                    input: `/${skill} `,
-                    parts: [],
+                  setStore((draft) => {
+                    draft.prompt = { input: `/${skill} `, parts: [] }
                   })
                   composer().gotoBufferEnd()
                 }}
@@ -437,8 +436,10 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
         })
         composer().extmarks.clear()
         composer().clear()
-        setStore("prompt", { input: "", parts: [] })
-        setStore("extmarkToPartIndex", new Map())
+        setStore((draft) => {
+          draft.prompt = { input: "", parts: [] }
+          draft.extmarkToPartIndex = new Map()
+        })
         setExpandedPastes(new Set<number>())
         dialog.clear()
       },
@@ -452,7 +453,9 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
         const entry = stash.pop()
         if (entry) {
           composer().setText(entry.input)
-          setStore("prompt", { input: entry.input, parts: entry.parts })
+          setStore((draft) => {
+            draft.prompt = { input: entry.input, parts: entry.parts }
+          })
           restoreExtmarksFromParts(entry.parts)
           setExpandedPastes(new Set<number>())
           composer().gotoBufferEnd()
@@ -474,7 +477,9 @@ export function promptCommands(input: PromptCommandsInput): CommandOption[] {
               <DialogStash
                 onSelect={(entry) => {
                   composer().setText(entry.input)
-                  setStore("prompt", { input: entry.input, parts: entry.parts })
+                  setStore((draft) => {
+                    draft.prompt = { input: entry.input, parts: entry.parts }
+                  })
                   restoreExtmarksFromParts(entry.parts)
                   setExpandedPastes(new Set<number>())
                   composer().gotoBufferEnd()

@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, createSignal, onMount } from "solid-js"
+import { createMemo, createSignal, onSettled } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { useTheme } from "@tui/context/theme"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
@@ -43,7 +43,7 @@ export function DialogActivity(props: {
   const dialog = useDialog()
   const { theme } = useTheme()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

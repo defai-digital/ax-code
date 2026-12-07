@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js"
+import { createMemo, createSignal, isPending, latest, onCleanup, onSettled, refresh, resolve } from "solid-js"
 import { useSDK } from "@tui/context/sdk"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect } from "@tui/ui/dialog-select"
@@ -46,22 +46,34 @@ export function DialogWebMcpAllowlist(props: { server: string }) {
   onCleanup(disarm)
   // Origins are long: the wide frame keeps the title and the confirmation
   // description on one row instead of clipping the hint.
-  onMount(() => dialog.setSize("large"))
+  onSettled(() => dialog.setSize("large"))
 
-  const [records, { refetch }] = createResource(async () => {
-    const result = await sdk.client.mcp.webMcpApprovals({ name: props.server })
-    if (result.error) throw replyError(result.error, "Could not load WebMCP approvals")
-    return result.data ?? []
-  })
-  const options = createMemo(() =>
-    webMcpAllowlistDialogOptions({
-      records: records.error ? undefined : records(),
-      query: query(),
-      loading: records.loading,
-      failed: !!records.error,
-      armed: armed(),
-    }),
+  const recordsResult = createMemo(
+    async () => {
+      try {
+        const result = await sdk.client.mcp.webMcpApprovals({ name: props.server })
+        if (result.error) throw replyError(result.error, "Could not load WebMCP approvals")
+        return { records: result.data ?? [], failed: false }
+      } catch {
+        return { records: undefined, failed: true }
+      }
+    },
+    { loadingValue: undefined },
   )
+  async function refetch() {
+    refresh(recordsResult)
+    await resolve(() => recordsResult()).catch(() => undefined)
+  }
+  const options = createMemo(() => {
+    const current = latest(recordsResult)
+    return webMcpAllowlistDialogOptions({
+      records: current?.records,
+      query: query(),
+      loading: current === undefined || isPending(recordsResult),
+      failed: current?.failed ?? false,
+      armed: armed(),
+    })
+  })
 
   async function run(action: () => Promise<{ error?: unknown }>, failure: string, success: string) {
     if (busy()) return

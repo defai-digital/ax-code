@@ -1,7 +1,7 @@
+import { flush } from "solid-js"
 import { english } from "../../../src/cli/tui/i18n"
 import { describe, expect, test } from "vitest"
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { transformSync } from "esbuild"
 import {
   loadRevertHistory,
@@ -205,7 +205,7 @@ describe("recover undo history", () => {
     expect(events).toEqual(["prevent", "stop", "confirm", "clear"])
   })
   test("actual Solid effects automatically start recovery when the session first appears", async () => {
-    const solid: typeof import("solid-js") = createRequire(import.meta.url)("solid-js/dist/solid.cjs")
+    const solid = (await import("ax-tui/solid/runtime")) as typeof import("solid-js")
     const source = readFileSync(new URL("../../../src/cli/tui/routes/session/index.tsx", import.meta.url), "utf8")
     const start = source.indexOf("  const [historyLoading,")
     const end = source.indexOf("  onCleanup(() => historyFlight?.controller.abort())", start)
@@ -235,6 +235,7 @@ describe("recover undo history", () => {
           set: (fn: (store: typeof state) => void) => {
             fn(state)
             setMessages(state.message.session)
+            flush()
           },
           session: { adoptHistoryCursor: (id: string, cursor?: string) => adopted.push({ id, cursor }) },
         },
@@ -262,6 +263,7 @@ describe("recover undo history", () => {
     try {
       expect(calls).toBe(0)
       setBoundary(history[48].info.id)
+      flush()
       expect(calls).toBe(1)
       expect(loader.historyLoading()).toBe(true)
       expect(await loader.flight()).toBe(true)

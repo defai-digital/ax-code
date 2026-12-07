@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { type DialogContext, useDialog } from "../../ui/dialog"
 import { SessionRollbackView } from "./rollback"
@@ -15,7 +15,7 @@ export function DialogRollback(props: {
   const dialog = useDialog()
   const toast = useToast()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

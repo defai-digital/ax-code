@@ -1,29 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { createRoot, createSignal } from "solid-js"
+import { createRoot, createSignal, flush } from "solid-js"
 import * as axTui from "ax-tui"
 import type { BoxRenderable, KeyEvent, TextareaRenderable } from "ax-tui"
 import { Autocomplete, type AutocompleteRef } from "../../../src/cli/tui/component/prompt/autocomplete"
 import { Locale } from "../../../src/util/locale"
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
-vi.mock("solid-js/store", async () => {
-  const { createRequire } = await import("node:module")
-  const require = createRequire(import.meta.url)
-  require("solid-js/dist/solid.cjs")
-  // The CJS store must share the client runtime used by the component's memos.
-  const runtimePath = require.resolve("solid-js")
-  const previous = require.cache[runtimePath]
-  require.cache[runtimePath] = require.cache[require.resolve("solid-js/dist/solid.cjs")]
-  try {
-    return require("solid-js/store/dist/store.cjs") as typeof import("solid-js/store")
-  } finally {
-    if (previous) require.cache[runtimePath] = previous
-    else delete require.cache[runtimePath]
-  }
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 const mocked = vi.hoisted(() => ({
   dimensions: () => ({ width: 120, height: 40 }),
   files: async () => ({ data: [] as string[] }),
@@ -125,6 +107,7 @@ function mount(options: { nativeEditor?: boolean } = {}) {
       agentStyleId: 0,
       promptPartTypeId: () => 0,
     })
+    flush()
   })
   return {
     readAnchor,
@@ -138,12 +121,19 @@ function mount(options: { nativeEditor?: boolean } = {}) {
       mocked.editor = { text, cursor: cursorOffset }
       input.cursorOffset = cursorOffset
       setValue(text)
+      flush()
       ref.onInput(text)
+      flush()
     },
-    move: (name: "up" | "down") => ref.onKeyDown({ name, preventDefault: vi.fn() } as unknown as KeyEvent),
+    move: (name: "up" | "down") => {
+      ref.onKeyDown({ name, preventDefault: vi.fn() } as unknown as KeyEvent)
+      flush()
+    },
     resize: () => {
       anchor.width = 40
       setDimensions({ width: 60, height: 40 })
+      flush()
+      flush()
     },
   }
 }

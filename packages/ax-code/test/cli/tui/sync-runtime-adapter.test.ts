@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import { createStoreBackedRuntimeSyncActions } from "../../../src/cli/tui/context/sync-runtime-adapter"
 import type { RuntimeSyncClient, RuntimeSyncFetchResponse } from "../../../src/cli/tui/context/sync-runtime-sync"
 import { createInitialSyncState, type SyncStoreState } from "../../../src/cli/tui/context/sync-state"

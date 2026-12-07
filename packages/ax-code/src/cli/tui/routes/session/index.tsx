@@ -14,9 +14,8 @@ import {
   For,
   mapArray,
   Match,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
   Switch,
 } from "solid-js"
@@ -120,7 +119,6 @@ import { createReconnectRecoveryGate } from "../../util/reconnect-recovery"
 import { recordTuiStartupOnce } from "@tui/util/startup-trace"
 import { isMissingSessionSnapshotError } from "../../context/sync-session-coordinator"
 import { applySessionLeavePrune } from "../../context/sync-session-store"
-import { produce } from "solid-js/store"
 import {
   createSessionEntrySyncRetryState,
   nextSessionEntrySyncRetry,
@@ -136,7 +134,7 @@ import {
 } from "./subagent-status-view"
 import { SubagentStatusPanel } from "./subagent-status-panel"
 import { hasNewActiveSubagent } from "./subagent-panel-layout"
-import { SessionRouteContext as context } from "./context"
+import { SessionRouteContext as Context } from "./context"
 import { durableFollowUps } from "../../component/prompt/durable-follow-up"
 import { isQueueableStatus } from "../../component/prompt/follow-up-queue"
 
@@ -241,12 +239,10 @@ export function Session() {
             ),
         })
         if (!current()) return false
-        sync.set(
-          produce((draft) => {
-            mergeRevertHistory(draft, sessionID, history.messages)
-            draft.message_truncated[sessionID] = history.truncated
-          }),
-        )
+        sync.set((draft) => {
+          mergeRevertHistory(draft, sessionID, history.messages)
+          draft.message_truncated[sessionID] = history.truncated
+        })
         // Undo recovery pages from the newest end; its cursor is only the next
         // older boundary when it reached the oldest message now loaded.
         if (history.messages[0]?.info.id === sync.data.message[sessionID]?.[0]?.id)
@@ -267,12 +263,10 @@ export function Session() {
             )
             if (!current()) return false
             if (result.data && result.data.revert?.messageID !== messageID) {
-              sync.set(
-                produce((draft) => {
-                  const index = draft.session.findIndex((item) => item.id === sessionID)
-                  if (index >= 0) draft.session[index] = result.data!
-                }),
-              )
+              sync.set((draft) => {
+                const index = draft.session.findIndex((item) => item.id === sessionID)
+                if (index >= 0) draft.session[index] = result.data!
+              })
               setHistoryError("")
               return false
             }
@@ -408,17 +402,21 @@ export function Session() {
   const [subagentPanelCollapsed, setSubagentPanelCollapsed] = createSignal(false)
   let previousSubagentSession = ""
   let previousActiveSubagents = new Set<string>()
-  createEffect(() => {
-    const sessionID = route.sessionID
-    const activeIDs = subagentTasks()
-      .items.filter((item) => item.active)
-      .map((item) => item.id)
-    if (sessionID !== previousSubagentSession || hasNewActiveSubagent(previousActiveSubagents, activeIDs)) {
-      setSubagentPanelCollapsed(false)
-    }
-    previousSubagentSession = sessionID
-    previousActiveSubagents = new Set(activeIDs)
-  })
+  createEffect(
+    () => ({
+      sessionID: route.sessionID,
+      activeIDs: subagentTasks()
+        .items.filter((item) => item.active)
+        .map((item) => item.id),
+    }),
+    ({ sessionID, activeIDs }) => {
+      if (sessionID !== previousSubagentSession || hasNewActiveSubagent(previousActiveSubagents, activeIDs)) {
+        setSubagentPanelCollapsed(false)
+      }
+      previousSubagentSession = sessionID
+      previousActiveSubagents = new Set(activeIDs)
+    },
+  )
   const [stoppingSubagents, setStoppingSubagents] = createSignal<ReadonlySet<string>>(new Set())
   const [statusTick, setStatusTick] = createSignal(0)
 
@@ -447,26 +445,28 @@ export function Session() {
     }),
   )
 
-  onMount(() => {
+  onSettled(() => {
     recordTuiStartupOnce("tui.startup.sessionMounted")
   })
 
-  createEffect(() => {
-    const sessionID = route.sessionID
-    const cancel = scheduleTuiInterval(
-      () => {
-        const candidate = sync.data.session_status?.[sessionID]
-        if (footerSessionStatusOrIdle(candidate).type === "idle") return
-        setStatusTick((value) => value + 1)
-      },
-      {
-        name: "session-status-tick",
-        delayMs: 1000,
-        unref: true,
-      },
-    )
-    onCleanup(cancel)
-  })
+  createEffect(
+    () => route.sessionID,
+    (sessionID) => {
+      const cancel = scheduleTuiInterval(
+        () => {
+          const candidate = sync.data.session_status?.[sessionID]
+          if (footerSessionStatusOrIdle(candidate).type === "idle") return
+          setStatusTick((value) => value + 1)
+        },
+        {
+          name: "session-status-tick",
+          delayMs: 1000,
+          unref: true,
+        },
+      )
+      return cancel
+    },
+  )
 
   const scrollAcceleration = createMemo(() => {
     const tui = tuiConfig
@@ -483,9 +483,10 @@ export function Session() {
   const toast = useToast()
   const wikiVisualization = useWikiVisualization()
   const sdk = useSDK()
-  createEffect(() => {
-    sdk.setWorkspace(session()?.directory)
-  })
+  createEffect(
+    () => session()?.directory,
+    (directory) => sdk.setWorkspace(directory),
+  )
 
   function openSubagent(item: SubagentStatusItem) {
     if (!item.sessionID) return
@@ -567,37 +568,31 @@ export function Session() {
   }
 
   createEffect(
-    on(
-      () => route.sessionID,
-      (sessionID) => {
-        const generation = ++sessionSyncGeneration
-        sync.set(
-          produce((draft) => {
+    () => route.sessionID,
+    (sessionID) => {
+      const generation = ++sessionSyncGeneration
+      sync.set((draft) => {
+        draft.transcript_generation++
+        draft.active_session = sessionID
+      })
+      runInitialSessionSync(sessionID, generation, createSessionEntrySyncRetryState())
+      // ADR-047 D3: when this sessionID effect re-runs or the session route
+      // unmounts, drop heavy transcript projection for the left session and
+      // clear the session-sync fullSynced mark so re-entry reloads without
+      // force. Permission/question/status and the session list row stay.
+      // clear() also bumps the coordinator epoch so an in-flight fetch for
+      // this session cannot re-apply after prune.
+      return () => {
+        sync.session.clear(sessionID)
+        sync.set((draft) => {
+          applySessionLeavePrune(draft, sessionID)
+          if (draft.active_session === sessionID) {
+            draft.active_session = undefined
             draft.transcript_generation++
-            draft.active_session = sessionID
-          }),
-        )
-        runInitialSessionSync(sessionID, generation, createSessionEntrySyncRetryState())
-        // ADR-047 D3: when this sessionID effect re-runs or the session route
-        // unmounts, drop heavy transcript projection for the left session and
-        // clear the session-sync fullSynced mark so re-entry reloads without
-        // force. Permission/question/status and the session list row stay.
-        // clear() also bumps the coordinator epoch so an in-flight fetch for
-        // this session cannot re-apply after prune.
-        onCleanup(() => {
-          sync.session.clear(sessionID)
-          sync.set(
-            produce((draft) => {
-              applySessionLeavePrune(draft, sessionID)
-              if (draft.active_session === sessionID) {
-                draft.active_session = undefined
-                draft.transcript_generation++
-              }
-            }),
-          )
+          }
         })
-      },
-    ),
+      }
+    },
   )
   onCleanup(() => {
     sessionSyncGeneration++
@@ -607,13 +602,11 @@ export function Session() {
 
   // Follow turns another process (Desktop, a second CLI) runs on this session (#52).
   createEffect(
-    on(
-      () => route.sessionID,
-      (sessionID) => {
-        const stop = sync.session.watchExternal(sessionID)
-        onCleanup(stop)
-      },
-    ),
+    () => route.sessionID,
+    (sessionID) => {
+      const stop = sync.session.watchExternal(sessionID)
+      return stop
+    },
   )
 
   const reconnectSession = createReconnectRecoveryGate({
@@ -627,10 +620,8 @@ export function Session() {
       }),
   })
   createEffect(
-    on(
-      () => sdk.sseConnected,
-      (connected) => reconnectSession.onConnectionChange(connected),
-    ),
+    () => sdk.sseConnected,
+    (connected) => reconnectSession.onConnectionChange(connected),
   )
   onCleanup(() => reconnectSession.dispose())
 
@@ -666,6 +657,7 @@ export function Session() {
   const keybind = useKeybind()
   const dialog = useDialog()
   const renderer = useRenderer()
+
   let transcriptNavigation = 0
 
   const [transcriptFollow, setTranscriptFollow] = createSignal({
@@ -687,20 +679,18 @@ export function Session() {
     stopFollowPart()
     stopFollowDelta()
   })
-  onMount(() =>
-    onCleanup(
-      scheduleTuiInterval(() => readTranscriptFollow(), {
-        name: "session-transcript-follow",
-        delayMs: 100,
-        unref: true,
-      }),
-    ),
+  onSettled(() =>
+    scheduleTuiInterval(() => readTranscriptFollow(), {
+      name: "session-transcript-follow",
+      delayMs: 100,
+      unref: true,
+    }),
   )
   createEffect(
-    on(
-      () => route.sessionID,
-      (sessionID) => setTranscriptFollow({ sessionID, away: false, unread: false }),
-    ),
+    () => route.sessionID,
+    (sessionID) => {
+      setTranscriptFollow({ sessionID, away: false, unread: false })
+    },
   )
   function canReturnToTranscriptBottom() {
     if (dialog.stack.length || permissions().length || questions().length || renderer.getSelection()?.getSelectedText())
@@ -741,14 +731,14 @@ export function Session() {
     lastSubagentBodyClickAt = now
   }
 
-  createEffect(() => {
-    const currentSession = session()
-    const title = Locale.truncate(currentSession?.title ?? "", 50)
-    const pad = (text: string) => text.padEnd(10, " ")
-    const weak = (text: string) => UI.Style.TEXT_DIM + pad(text) + UI.Style.TEXT_NORMAL
-    const logo = UI.logo("  ").split(/\r?\n/)
-    return exit.message.set(
-      [
+  createEffect(
+    () => {
+      const currentSession = session()
+      const title = Locale.truncate(currentSession?.title ?? "", 50)
+      const pad = (text: string) => text.padEnd(10, " ")
+      const weak = (text: string) => UI.Style.TEXT_DIM + pad(text) + UI.Style.TEXT_NORMAL
+      const logo = UI.logo("  ").split(/\r?\n/)
+      return [
         ...logo,
         ``,
         `  ${weak("Session")}${UI.Style.TEXT_NORMAL_BOLD}${title}${UI.Style.TEXT_NORMAL}`,
@@ -758,9 +748,10 @@ export function Session() {
         ``,
       ]
         .filter((line): line is string => line !== undefined)
-        .join("\n"),
-    )
-  })
+        .join("\n")
+    },
+    (message) => exit.message.set(message),
+  )
 
   useKeyboard((evt) => {
     if (!session()?.parentID) return
@@ -1028,12 +1019,10 @@ export function Session() {
         try {
           const result = await sdk.client.session.unrevert({ sessionID }, { throwOnError: true })
           if (route.sessionID !== sessionID) return
-          sync.set(
-            produce((draft) => {
-              const index = draft.session.findIndex((item) => item.id === sessionID)
-              if (index >= 0 && result.data) draft.session[index] = result.data
-            }),
-          )
+          sync.set((draft) => {
+            const index = draft.session.findIndex((item) => item.id === sessionID)
+            if (index >= 0 && result.data) draft.session[index] = result.data
+          })
           setHistoryError("")
           prompt.set({ input: "", parts: [] })
           toBottom()
@@ -1542,20 +1531,20 @@ export function Session() {
   )
   let historyContextKey = ""
   createEffect(
-    on(
-      () => `${route.sessionID}:${revertMessageID() ?? ""}:${missingRevertHistory()}`,
-      () => {
-        const key = `${route.sessionID}:${revertMessageID() ?? ""}`
-        if (key !== historyContextKey) {
-          historyContextKey = key
-          historyFlight?.controller.abort()
-          historyFlight = undefined
-          setHistoryLoading(false)
-          setHistoryError("")
-        }
-        if (missingRevertHistory()) void ensureRevertHistory()
-      },
-    ),
+    () => ({
+      key: `${route.sessionID}:${revertMessageID() ?? ""}:${missingRevertHistory()}`,
+      missing: missingRevertHistory(),
+    }),
+    ({ key, missing }) => {
+      if (key !== historyContextKey) {
+        historyContextKey = key
+        historyFlight?.controller.abort()
+        historyFlight = undefined
+        setHistoryLoading(false)
+        setHistoryError("")
+      }
+      if (missing) void ensureRevertHistory()
+    },
   )
 
   const revert = createMemo(() => revertState(revertInfo(), messages()))
@@ -1624,14 +1613,18 @@ export function Session() {
         : next,
     )
   }
-  createEffect(() => {
-    const candidate = pinnedInputCandidate()
-    void messages()
-    void statusTick()
-    void dimensions()
-    readInputPreviewGeom(candidate.state === "ready" ? candidate.messageID : undefined)
-  })
-  onMount(() => {
+  createEffect(
+    () => ({
+      candidate: pinnedInputCandidate(),
+      messages: messages(),
+      tick: statusTick(),
+      dimensions: dimensions(),
+    }),
+    ({ candidate }) => {
+      readInputPreviewGeom(candidate.state === "ready" ? candidate.messageID : undefined)
+    },
+  )
+  onSettled(() => {
     const cancel = scheduleTuiInterval(
       () => {
         const candidate = pinnedInputCandidate()
@@ -1639,7 +1632,7 @@ export function Session() {
       },
       { name: "session-pinned-input-geom", delayMs: 200, unref: true },
     )
-    onCleanup(cancel)
+    return cancel
   })
   let lastPinnedInputOccupancy = 0
   const pinnedInput = createMemo(() => {
@@ -1666,18 +1659,16 @@ export function Session() {
     return view
   })
   // snap to bottom when session changes
-  createEffect(on(() => route.sessionID, toBottom))
+  createEffect(() => route.sessionID, toBottom)
 
   // Transcript search matches are per-session; drop them on navigation.
   createEffect(
-    on(
-      () => route.sessionID,
-      () => {
-        searchQuery = ""
-        searchMatches = []
-        searchIndex = -1
-      },
-    ),
+    () => route.sessionID,
+    () => {
+      searchQuery = ""
+      searchMatches = []
+      searchIndex = -1
+    },
   )
 
   // Session-keyed Prompt mounts consume route drafts in their ref callback.
@@ -1685,7 +1676,7 @@ export function Session() {
   // session record is still loading.
 
   return (
-    <context.Provider
+    <Context
       value={{
         get width() {
           return contentWidth()
@@ -1705,9 +1696,10 @@ export function Session() {
         tui: tuiConfig,
       }}
     >
-      <box flexDirection="row">
+      <box flexDirection="row" height={dimensions().height}>
         <box
           flexGrow={1}
+          height={dimensions().height}
           paddingBottom={1}
           paddingTop={1}
           paddingLeft={2}
@@ -2011,6 +2003,6 @@ export function Session() {
           </Switch>
         </Show>
       </box>
-    </context.Provider>
+    </Context>
   )
 }

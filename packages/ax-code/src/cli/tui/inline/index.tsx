@@ -1,14 +1,6 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onMount,
-  on,
-  ErrorBoundary,
-  untrack,
-  type JSX,
-} from "solid-js"
+import { storePath } from "@solidjs/signals"
+import type { JSX } from "ax-tui/solid"
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Errored, untrack } from "solid-js"
 import { useRenderer, useTerminalDimensions } from "ax-tui/solid"
 import type { TuiInput } from "../app"
 import type { TuiRenderProfile } from "../renderer"
@@ -61,7 +53,7 @@ export function InlineRoot(props: { input: TuiInput; profile: TuiRenderProfile; 
   })
   let notice = 0
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(error) => {
         process.exitCode = 1
         queue.enqueue({ key: "inline:error", kind: "error", text: `Inline TUI error: ${unknownErrorMessage(error)}` })
@@ -118,7 +110,7 @@ export function InlineRoot(props: { input: TuiInput; profile: TuiRenderProfile; 
           </KVProvider>
         </ExitProvider>
       </ArgsProvider>
-    </ErrorBoundary>
+    </Errored>
   )
 }
 
@@ -206,77 +198,91 @@ function InlineSession(props: {
     sdk,
     state: sync.data,
     sessionID,
-    update: (merge) => sync.set("task_queue", merge),
+    update: (merge) => sync.set(storePath("task_queue", merge)),
     onError: (error) => Log.Default.warn("inline follow-up refresh failed", { error }),
   })
   let prompt: PromptRef | undefined
   let launched = false
-  createEffect(() => {
-    if (launched || !sync.data.session_loaded) return
-    launched = true
-    if (args.agent) local.agent.set(args.agent)
-    const recent = sync.data.session
-      .filter((item) => !item.parentID)
-      .toSorted((a, b) => b.time.updated - a.time.updated)[0]
-    const id =
-      args.sessionID ?? (args.continue || (!args.prompt && Flag.AX_CODE_TUI_SESSION_FIRST) ? recent?.id : undefined)
-    if (id && args.fork) {
-      void sdk.client.session
-        .fork({ sessionID: id })
-        .then((result) => {
-          if (result.data) route.navigate({ type: "session", sessionID: result.data.id })
-          else return exit(result.error)
-        })
-        .catch(exit)
-    } else if (id) route.navigate({ type: "session", sessionID: id })
+  createEffect(
+    () => ({ loaded: sync.data.session_loaded, sessions: sync.data.session }),
+    ({ loaded, sessions }) => {
+      if (launched || !loaded) return
+      launched = true
+      if (args.agent) local.agent.set(args.agent)
+      const recent = sessions.filter((item) => !item.parentID).toSorted((a, b) => b.time.updated - a.time.updated)[0]
+      const id =
+        args.sessionID ?? (args.continue || (!args.prompt && Flag.AX_CODE_TUI_SESSION_FIRST) ? recent?.id : undefined)
+      if (id && args.fork) {
+        void sdk.client.session
+          .fork({ sessionID: id })
+          .then((result) => {
+            if (result.data) route.navigate({ type: "session", sessionID: result.data.id })
+            else return exit(result.error)
+          })
+          .catch(exit)
+      } else if (id) route.navigate({ type: "session", sessionID: id })
+    },
+  )
+  createEffect(sessionID, (id) => {
+    if (id) void sync.session.sync(id).catch(exit)
   })
   createEffect(
-    on(sessionID, (id) => {
-      if (id) void sync.session.sync(id).catch(exit)
-    }),
+    () => ({ rows: footerRows(), expanded: expanded() }),
+    ({ rows, expanded }) => props.lifecycle.resize(rows, expanded),
   )
-  createEffect(() => {
-    props.lifecycle.resize(footerRows(), expanded())
-  })
-  createEffect(() => {
-    const id = sessionID()
-    if (!id) {
-      untrack(() => preview.update("", 0, true))
-      return
-    }
-    const revert = sync.data.session.find((item) => item.id === id)?.revert
-    const blocks = projector.project({
-      sessionID: id,
-      messages: sync.data.message[id] ?? [],
-      parts: sync.data.part,
-      status: sync.data.session_status[id],
-      error: sync.data.session_error[id],
-      revert: revert?.messageID,
-      revertPart: revert?.partID,
-    })
-    let tail = ""
-    let length = 0
-    let streaming = false
-    for (const block of blocks) {
-      props.queue.enqueue(block)
-      if (block.progress) {
-        tail = block.text.slice(settledTextLength(block.text))
-        length = block.text.length
-        streaming = true
-        if (tail) reservePreview(true)
+  createEffect(
+    () => {
+      const id = sessionID()
+      const messages = (id ? sync.data.message[id] : undefined) ?? []
+      return {
+        id,
+        messages,
+        parts: Object.fromEntries(messages.map((message) => [message.id, sync.data.part[message.id]])),
+        status: id ? sync.data.session_status[id] : undefined,
+        error: id ? sync.data.session_error[id] : undefined,
+        revert: sync.data.session.find((item) => item.id === id)?.revert,
       }
-    }
-    untrack(() => preview.update(tail, length, !streaming))
-  })
+    },
+    ({ id, messages, parts, status, error, revert }) => {
+      if (!id) {
+        untrack(() => preview.update("", 0, true))
+        return
+      }
+      const blocks = projector.project({
+        sessionID: id,
+        messages,
+        parts,
+        status,
+        error,
+        revert: revert?.messageID,
+        revertPart: revert?.partID,
+      })
+      let tail = ""
+      let length = 0
+      let streaming = false
+      for (const block of blocks) {
+        props.queue.enqueue(block)
+        if (block.progress) {
+          tail = block.text.slice(settledTextLength(block.text))
+          length = block.text.length
+          streaming = true
+          if (tail) reservePreview(true)
+        }
+      }
+      untrack(() => preview.update(tail, length, !streaming))
+    },
+  )
   let initialPrompt = false
-  createEffect(() => {
-    if (initialPrompt || !args.prompt || !sync.data.provider_loaded || !local.model.ready || !local.model.current())
-      return
-    initialPrompt = true
-    prompt?.set({ input: args.prompt, parts: [] })
-    prompt?.submit()
-  })
-  onMount(() => prompt?.focus())
+  createEffect(
+    () => ({ loaded: sync.data.provider_loaded, ready: local.model.ready, model: local.model.current() }),
+    ({ loaded, ready, model }) => {
+      if (initialPrompt || !args.prompt || !loaded || !ready || !model) return
+      initialPrompt = true
+      prompt?.set({ input: args.prompt, parts: [] })
+      prompt?.submit()
+    },
+  )
+  onSettled(() => prompt?.focus())
   return (
     <InlineFooter
       onDecision={(id, text) => props.queue.enqueue({ key: `decision:${id}`, kind: "notice", text })}

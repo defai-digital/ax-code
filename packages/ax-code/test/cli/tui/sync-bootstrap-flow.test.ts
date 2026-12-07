@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
-import { createStore } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { flush, createStore } from "solid-js"
 import {
   AX_CODE_TUI_DEFERRED_BOOTSTRAP_CONCURRENCY,
   AX_CODE_TUI_DEFERRED_BOOTSTRAP_DELAY_MS,
@@ -76,8 +77,8 @@ describe("tui sync bootstrap flow", () => {
     }
     const flow = createSyncBootstrapFlow({
       store,
-      setStatus: (status) => setStore("status", status),
-      setSessionLoaded: (loaded) => setStore("session_loaded", loaded),
+      setStatus: (status) => setStore(storePath("status", status)),
+      setSessionLoaded: (loaded) => setStore(storePath("session_loaded", loaded)),
       resetSessionSync: () => undefined,
       wrap: async (_label, promise) => promise,
       client,
@@ -185,11 +186,13 @@ describe("tui sync bootstrap flow", () => {
       store,
       setStatus(status) {
         statuses.push(status)
-        setStore("status", status)
+        setStore(storePath("status", status))
+        flush()
       },
       setSessionLoaded(loaded) {
         sessionLoaded.push(loaded)
-        setStore("session_loaded", loaded)
+        setStore(storePath("session_loaded", loaded))
+        flush()
       },
       resetSessionSync() {
         resetCalls++
@@ -287,10 +290,12 @@ describe("tui sync bootstrap flow", () => {
     const flow = createSyncBootstrapFlow({
       store,
       setStatus(status) {
-        setStore("status", status)
+        setStore(storePath("status", status))
+        flush()
       },
       setSessionLoaded(loaded) {
-        setStore("session_loaded", loaded)
+        setStore(storePath("session_loaded", loaded))
+        flush()
       },
       resetSessionSync: () => undefined,
       wrap: async (_label, promise) => promise,
@@ -332,10 +337,12 @@ describe("tui sync bootstrap flow", () => {
     const flow = createSyncBootstrapFlow({
       store,
       setStatus(status) {
-        setStore("status", status)
+        setStore(storePath("status", status))
+        flush()
       },
       setSessionLoaded(loaded) {
-        setStore("session_loaded", loaded)
+        setStore(storePath("session_loaded", loaded))
+        flush()
       },
       resetSessionSync: () => undefined,
       wrap: async (_label, promise) => promise,
@@ -370,7 +377,8 @@ describe("tui sync bootstrap flow", () => {
 
     // A bootstrap re-run only happens in a live TUI after a successful first
     // bootstrap moved the store past "loading" (e.g. a reconnect recovery).
-    setStore("status", "complete")
+    setStore(storePath("status", "complete"))
+    flush()
     await expect(flow.run()).rejects.toThrow("bootstrap attempt 2 failed")
     expect(failureContexts).toEqual([{ startup: true }, { startup: false }])
   })
@@ -389,10 +397,12 @@ describe("tui sync bootstrap flow", () => {
     const flow = createSyncBootstrapFlow({
       store,
       setStatus(status) {
-        setStore("status", status)
+        setStore(storePath("status", status))
+        flush()
       },
       setSessionLoaded(loaded) {
-        setStore("session_loaded", loaded)
+        setStore(storePath("session_loaded", loaded))
+        flush()
       },
       resetSessionSync() {
         events.push("reset")

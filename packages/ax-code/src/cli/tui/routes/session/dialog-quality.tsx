@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onMount } from "solid-js"
+import { createMemo, onSettled } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import type { PromptInfo } from "../../component/prompt/history"
@@ -24,7 +24,7 @@ export function DialogQuality(props: { sessionID: string; setPrompt: (prompt: Pr
   const sync = useSync()
   const dialog = useDialog()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 
@@ -79,7 +79,7 @@ function DialogQualityDetail(props: {
   const dialog = useDialog()
   const toast = useToast()
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
   })
 

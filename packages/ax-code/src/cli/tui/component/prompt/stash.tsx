@@ -3,8 +3,9 @@ import { createHash } from "crypto"
 import { Global } from "@/global"
 import { Filesystem } from "@/util/filesystem"
 import { FileLock } from "@/util/filelock"
-import { onCleanup, onMount } from "solid-js"
-import { createStore, produce, unwrap } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { onSettled } from "solid-js"
+import { createStore, flush, snapshot } from "solid-js"
 import { createSimpleContext } from "../../context/helper"
 import { appendFile, rename, writeFile } from "fs/promises"
 import { parseStashLine, type StashEntry } from "./stash-util"
@@ -99,7 +100,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
         })
         .catch(handleWriteFailure(operation))
 
-    onMount(() => {
+    onSettled(() => {
       const cancel = scheduleDeferredStartupTask(
         async () => {
           const lines = await locked(() => readStashEntries()).catch((error) => {
@@ -115,7 +116,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
           })
 
           const merged = mergeStashEntries(lines, store.entries)
-          setStore("entries", merged)
+          setStore(storePath("entries", merged))
 
           // Normalize the freshest disk state (drop invalid lines, heal ids,
           // enforce the cap). Never union the load-time snapshot back in: it
@@ -128,7 +129,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
           delayMs: STASH_LOAD_DELAY_MS,
         },
       )
-      onCleanup(cancel)
+      return cancel
     })
 
     const [store, setStore] = createStore({
@@ -140,23 +141,21 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
         return store.entries
       },
       push(entry: Omit<StashEntry, "id" | "timestamp">) {
-        const stash = structuredClone(
-          unwrap({
-            ...entry,
-            id: crypto.randomUUID(),
-            timestamp: Date.now(),
-          }),
-        )
+        const stash = structuredClone({
+          ...entry,
+          parts: snapshot(entry.parts),
+          id: crypto.randomUUID(),
+          timestamp: Date.now(),
+        })
         let trimmed = false
-        setStore(
-          produce((draft) => {
-            draft.entries.push(stash)
-            if (draft.entries.length > MAX_STASH_ENTRIES) {
-              draft.entries = draft.entries.slice(-MAX_STASH_ENTRIES)
-              trimmed = true
-            }
-          }),
-        )
+        setStore((draft) => {
+          draft.entries.push(stash)
+          if (draft.entries.length > MAX_STASH_ENTRIES) {
+            draft.entries = draft.entries.slice(-MAX_STASH_ENTRIES)
+            trimmed = true
+          }
+        })
+        flush()
 
         if (trimmed) {
           // The trim rewrite must carry the new entry: the append below is
@@ -181,27 +180,25 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       },
       pop() {
         if (store.entries.length === 0) return undefined
-        const entry = store.entries[store.entries.length - 1]
-        setStore(
-          produce((draft) => {
-            draft.entries.pop()
-          }),
-        )
+        const entry = snapshot(store.entries[store.entries.length - 1])
+        setStore((draft) => {
+          draft.entries.pop()
+        })
+        flush()
         void persistStash((entries) => entries.filter((item) => item.id !== entry.id), "pop")
         return entry
       },
       remove(id: string) {
         if (!id) return
         let removed = false
-        setStore(
-          produce((draft) => {
-            const index = draft.entries.findIndex((entry) => entry.id === id)
-            if (index < 0) return
-            removed = true
-            draft.entries.splice(index, 1)
-          }),
-        )
+        setStore((draft) => {
+          const index = draft.entries.findIndex((entry) => entry.id === id)
+          if (index < 0) return
+          removed = true
+          draft.entries.splice(index, 1)
+        })
         if (!removed) return
+        flush()
         void persistStash((entries) => entries.filter((item) => item.id !== id), "remove")
       },
     }

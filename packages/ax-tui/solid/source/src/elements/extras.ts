@@ -1,4 +1,14 @@
-import { createEffect, createMemo, createRoot, getOwner, onCleanup, runWithOwner, splitProps, untrack } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createRoot,
+  getOwner,
+  omit,
+  onCleanup,
+  runWithOwner,
+  untrack,
+} from "solid-js"
 import { createSlotNode, createElement, insert, spread, type DomNode } from "../reconciler.js"
 import type { JSX } from "../../jsx-runtime.js"
 import type { ValidComponent, ComponentProps } from "solid-js"
@@ -18,48 +28,63 @@ export function Portal(props: { mount?: DomNode; ref?: (el: {}) => void; childre
     mount = () => props.mount || renderer.root,
     owner = getOwner()
 
-  createEffect(
-    () => {
-      // basically we backdoor into a sort of renderEffect here
-      const el = mount()
-      const container = createElement("box"),
-        renderRoot = container
+  createRenderEffect(mount, (el) => {
+    const container = runWithOwner(owner, () => createElement("box")),
+      renderRoot = container
 
-      Object.defineProperty(container, "_$host", {
-        get() {
-          return marker.parent
-        },
-        configurable: true,
-      })
-      // Each effect run gets its own content root: cleanup destroys the old
-      // container's subtree, so a memo cached across runs would re-insert
-      // destroyed renderables into the new mount.
-      let disposeContent: (() => void) | undefined
-      // Register the cleanup before mounting the content: if rendering the
-      // children throws, a cleanup registered after the mount would never run
-      // and would leak the container, its subtree, and the content root.
-      onCleanup(() => {
-        el.remove(container.id)
-        // Detaching alone leaks the container and its subtree (Yoga nodes,
-        // framebuffer, lifecycle passes). The reconciler's _removeNode path
-        // destroys detached nodes on the next tick; the portal manages its
-        // container directly, so it must destroy it itself.
+    Object.defineProperty(container, "_$host", {
+      get() {
+        return marker.parent
+      },
+      configurable: true,
+    })
+    // Each effect run gets its own content root: cleanup destroys the old
+    // container's subtree, so a memo cached across runs would re-insert
+    // destroyed renderables into the new mount.
+    let disposeContent: (() => void) | undefined
+    const content = runWithOwner(owner, () =>
+      createRoot((dispose) => {
+        disposeContent = dispose
+        return createMemo(() => props.children)
+      }),
+    )
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      if (container.parent === el) el.remove(container.id)
+      // Detaching alone leaks the container and its subtree (Yoga nodes,
+      // framebuffer, lifecycle passes). The reconciler's _removeNode path
+      // destroys detached nodes on the next tick; the portal manages its
+      // container directly, so it must destroy it itself.
+      try {
         container.destroyRecursively()
+      } finally {
         disposeContent?.()
-      })
-      const content = runWithOwner(owner, () =>
-        createRoot((dispose) => {
-          disposeContent = dispose
-          return createMemo(() => props.children)
-        }),
+      }
+    }
+    runWithOwner(owner, () => onCleanup(cleanup))
+    try {
+      createEffect(
+        () => {
+          try {
+            return content()
+          } catch (error) {
+            cleanup()
+            throw error
+          }
+        },
+        () => {},
       )
       insert(renderRoot, content)
       el.add(container)
       props.ref && (props as any).ref(container)
-    },
-    undefined,
-    { render: true },
-  )
+    } catch (error) {
+      cleanup()
+      throw error
+    }
+    return cleanup
+  })
   // The reconciler consumes this marker as the runtime representation of the portal JSX node.
   return marker as unknown as JSX.Element
 }
@@ -113,6 +138,6 @@ export function createDynamic<T extends ValidComponent>(
  * @description https://docs.solidjs.com/reference/components/dynamic
  */
 export function Dynamic<T extends ValidComponent>(props: DynamicProps<T>): JSX.Element {
-  const [, others] = splitProps(props, ["component"])
+  const others = omit(props, "component")
   return createDynamic(() => props.component, others as ComponentProps<T>)
 }

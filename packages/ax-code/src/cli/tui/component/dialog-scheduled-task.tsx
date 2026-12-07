@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { createMemo, createSignal, onSettled } from "solid-js"
 import { TextAttributes } from "ax-tui"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogConfirm } from "@tui/ui/dialog-confirm"
@@ -83,13 +83,13 @@ export function DialogScheduledTask() {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("large")
     void refresh()
     const unsubscribers = SCHEDULED_TASK_EVENTS.map((type) => sdk.event.on(type, () => void refresh()))
-    onCleanup(() => {
+    return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
-    })
+    }
   })
 
   const options = createMemo(() => {
@@ -281,7 +281,7 @@ function DialogScheduledTaskRuns(props: { task: ScheduledTaskInfo }) {
   const [runs, setRuns] = createSignal<ScheduledTaskRunInfo[]>([])
   const [runsState, setRunsState] = createSignal<"loading" | "ready" | "error">("loading")
 
-  onMount(() => {
+  onSettled(() => {
     sdk.client.scheduledTask
       .listRuns({ scheduledTaskID: props.task.id })
       .then((result) => {

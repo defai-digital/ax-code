@@ -1,6 +1,6 @@
 import { useLanguage } from "@tui/context/language"
 import { TextareaRenderable, TextAttributes, type BoxRenderable } from "ax-tui"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onSettled } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
 import { useTheme } from "@tui/context/theme"
 import { useDialog } from "@tui/ui/dialog"
@@ -86,10 +86,10 @@ export function DialogPrivateGpuConnect(props: DialogPrivateGpuConnectProps) {
     }
   })
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(focusActive, { name: `${focusName}-focus` })
-    onCleanup(cancel)
+    return cancel
   })
 
   const fieldLabel = (id: "baseURL" | "apiKey", label: string) => (

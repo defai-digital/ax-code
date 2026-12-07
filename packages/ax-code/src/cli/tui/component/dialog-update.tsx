@@ -1,6 +1,6 @@
 import { TextAttributes } from "ax-tui"
 import { useKeyboard } from "ax-tui/solid"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onSettled, Show } from "solid-js"
 import { useLanguage } from "@tui/context/language"
 import { useExit } from "@tui/context/exit"
 import { useSDK } from "@tui/context/sdk"
@@ -84,7 +84,7 @@ export function DialogUpdate(props: { available?: { current: string; latest: str
     dialog.clear()
   }
 
-  onMount(() => {
+  onSettled(() => {
     if (!props.available) void check()
   })
 

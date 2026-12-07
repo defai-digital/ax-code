@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { createRoot, onCleanup } from "solid-js"
 import { InternalKeyHandler, KeyEvent, PasteEvent, parseKeypress } from "ax-tui"
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 const mocks = vi.hoisted(() => ({
   write: vi.fn(),
   rows: vi.fn(),

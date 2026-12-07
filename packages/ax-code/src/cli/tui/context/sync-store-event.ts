@@ -3,7 +3,7 @@ import { getHeapStatistics } from "node:v8"
 import { retainTranscriptEvent, transcriptEventSession } from "./sync-transcript-event"
 import { invalidateCursorOnEviction, oldestMessageIDs } from "./sync-message-window"
 import type { PermissionRequest, QuestionRequest } from "@ax-code/sdk/v2"
-import { produce, type SetStoreFunction } from "solid-js/store"
+import { type StoreSetter } from "solid-js"
 import { executeHeadlessProjectionEffects } from "@/runtime/headless/effects"
 import type { HeadlessProjectionEffectHandlers } from "@/runtime/headless/effects"
 import {
@@ -102,7 +102,7 @@ export interface DispatchStoreBackedSyncEventInput<
   event: SyncEvent<TSession, TTodo, TDiff, TStatus, TMessage, TPart>
   autonomous: boolean
   autoReplyRequests?: boolean
-  setStore: SetStoreFunction<TStore>
+  setStore: StoreSetter<TStore>
   clearSessionSyncState: (sessionID: string) => void
   replyPermission: HeadlessReplyPermission
   replyQuestion: HeadlessReplyQuestion
@@ -185,7 +185,7 @@ export function dispatchStoreBackedSyncEvent<
   TPart extends { id: string; messageID: string },
   TStore extends SyncEventStoreState<TSession, TTodo, TDiff, TStatus, TMessage, TPart>,
 >(input: DispatchStoreBackedSyncEventInput<TSession, TTodo, TDiff, TStatus, TMessage, TPart, TStore>) {
-  const setStore = input.setStore as unknown as SetStoreFunction<
+  const setStore = input.setStore as unknown as StoreSetter<
     SyncEventStoreState<TSession, TTodo, TDiff, TStatus, TMessage, TPart>
   >
 
@@ -202,7 +202,7 @@ function dispatchHeadlessProjectionEvent<
   TStore extends SyncEventStoreState<TSession, TTodo, TDiff, TStatus, TMessage, TPart>,
 >(
   input: DispatchStoreBackedSyncEventInput<TSession, TTodo, TDiff, TStatus, TMessage, TPart, TStore>,
-  setStore: SetStoreFunction<SyncEventStoreState<TSession, TTodo, TDiff, TStatus, TMessage, TPart>>,
+  setStore: StoreSetter<SyncEventStoreState<TSession, TTodo, TDiff, TStatus, TMessage, TPart>>,
 ) {
   // Provider discovery (CLI/local model lists) finishes after startup and is
   // pushed as `provider.updated`. It is edge-triggered with no replay, so if
@@ -286,52 +286,49 @@ function dispatchHeadlessProjectionEvent<
       if (input.event.type === "session.deleted") {
         input.clearSessionSyncState(input.event.properties.info.id)
       }
-      setStore(
-        produce((draft) => {
-          drift = elidedPartDrift(draft, input.event)
-          const messageSessionID =
-            input.event.type === "message.updated" ? input.event.properties.info.sessionID : undefined
-          const messageLimit =
-            (messageSessionID ? input.sessionMessageLimit?.(messageSessionID) : undefined) ?? input.maxSessionMessages
-          const transcriptSessionID =
-            transcriptEventSession(input.event) ??
-            (input.event.type === "session.updated" ? input.event.properties.info.id : undefined)
-          const oldestBefore = oldestMessageIDs(draft, [messageSessionID, transcriptSessionID])
-          effects = applyHeadlessProjectionEvent(draft, input.event, {
-            autonomous: input.autonomous && input.autoReplyRequests === true,
-            // Keep the recovered undo window until the revert is cleared.
-            maxSessionMessages:
-              messageSessionID &&
-              draft.session.some(
-                (session) =>
-                  session.id === messageSessionID &&
-                  !!(session as { revert?: { messageID?: string } }).revert?.messageID,
-              )
-                ? Math.max(messageLimit, (draft.message[messageSessionID]?.length ?? 0) + 1)
-                : messageLimit,
-          }).effects
-          if (input.getActiveSessionID && transcriptSessionID && transcriptSessionID === input.getActiveSessionID()) {
-            const pressure = currentHeapPressureRatio()
-            enforceTranscriptBudget(draft, transcriptSessionID, {
-              maxMessages: input.sessionMessageLimit?.(transcriptSessionID) ?? input.maxSessionMessages,
-              maxBytes: adaptiveTranscriptMaxBytes(pressure),
-              preserve: !!draft.session.find(
-                (session) => session.id === transcriptSessionID && (session as { revert?: unknown }).revert,
-              ),
-            })
-            // Warn at most once a minute while the heap is near its hard limit,
-            // so the user can /compact or restart before the process is aborted.
-            if (pressure >= HEAP_PRESSURE_WARN_THRESHOLD) {
-              const last = draft.memory_pressure
-              const now = Date.now()
-              if (!last || now - last.at >= HEAP_PRESSURE_WARN_MIN_INTERVAL_MS) {
-                draft.memory_pressure = { ratio: pressure, at: now }
-              }
+      setStore((draft) => {
+        drift = elidedPartDrift(draft, input.event)
+        const messageSessionID =
+          input.event.type === "message.updated" ? input.event.properties.info.sessionID : undefined
+        const messageLimit =
+          (messageSessionID ? input.sessionMessageLimit?.(messageSessionID) : undefined) ?? input.maxSessionMessages
+        const transcriptSessionID =
+          transcriptEventSession(input.event) ??
+          (input.event.type === "session.updated" ? input.event.properties.info.id : undefined)
+        const oldestBefore = oldestMessageIDs(draft, [messageSessionID, transcriptSessionID])
+        effects = applyHeadlessProjectionEvent(draft, input.event, {
+          autonomous: input.autonomous && input.autoReplyRequests === true,
+          // Keep the recovered undo window until the revert is cleared.
+          maxSessionMessages:
+            messageSessionID &&
+            draft.session.some(
+              (session) =>
+                session.id === messageSessionID && !!(session as { revert?: { messageID?: string } }).revert?.messageID,
+            )
+              ? Math.max(messageLimit, (draft.message[messageSessionID]?.length ?? 0) + 1)
+              : messageLimit,
+        }).effects
+        if (input.getActiveSessionID && transcriptSessionID && transcriptSessionID === input.getActiveSessionID()) {
+          const pressure = currentHeapPressureRatio()
+          enforceTranscriptBudget(draft, transcriptSessionID, {
+            maxMessages: input.sessionMessageLimit?.(transcriptSessionID) ?? input.maxSessionMessages,
+            maxBytes: adaptiveTranscriptMaxBytes(pressure),
+            preserve: !!draft.session.find(
+              (session) => session.id === transcriptSessionID && (session as { revert?: unknown }).revert,
+            ),
+          })
+          // Warn at most once a minute while the heap is near its hard limit,
+          // so the user can /compact or restart before the process is aborted.
+          if (pressure >= HEAP_PRESSURE_WARN_THRESHOLD) {
+            const last = draft.memory_pressure
+            const now = Date.now()
+            if (!last || now - last.at >= HEAP_PRESSURE_WARN_MIN_INTERVAL_MS) {
+              draft.memory_pressure = { ratio: pressure, at: now }
             }
           }
-          for (const [sessionID, oldest] of oldestBefore) invalidateCursorOnEviction(draft, sessionID, oldest)
-        }),
-      )
+        }
+        for (const [sessionID, oldest] of oldestBefore) invalidateCursorOnEviction(draft, sessionID, oldest)
+      })
       executeHeadlessProjectionEffects(effects, {
         replyPermission: input.replyPermission,
         replyQuestion: input.replyQuestion,

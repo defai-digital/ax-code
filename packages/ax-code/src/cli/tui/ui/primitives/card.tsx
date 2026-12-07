@@ -1,5 +1,5 @@
 import type { RGBA } from "ax-tui"
-import type { ParentProps } from "solid-js"
+import { children, type ParentProps } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { EmptyBorder } from "@tui/component/border"
 
@@ -24,6 +24,7 @@ export function Card(
   props: ParentProps<{ tone?: CardTone; accentColor?: RGBA; flexGrow?: number; flexShrink?: number }>,
 ) {
   const { theme } = useTheme()
+  const content = children(() => props.children)
   const borderColor = () => {
     if (props.accentColor) return props.accentColor
     if (props.tone === "active") return theme.borderActive
@@ -38,7 +39,7 @@ export function Card(
       flexGrow={props.flexGrow}
       flexShrink={props.flexShrink}
     >
-      {props.children}
+      {content()}
     </box>
   )
 }

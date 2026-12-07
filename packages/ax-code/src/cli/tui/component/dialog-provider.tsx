@@ -1,6 +1,7 @@
 import { useLanguage } from "../context/language"
 import { providerTypePresentation } from "./provider-type-presentation"
-import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import { createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { useLocal } from "@tui/context/local"
 import { map, pipe } from "remeda"
@@ -283,10 +284,10 @@ export function createDialogProviderOptions() {
   async function refreshConfiguredProviders() {
     const response = await sdk.client.config.providers({}, { throwOnError: true })
     const data = normalizeConfiguredProvidersPayload<(typeof sync.data.provider)[number]>(response.data)
-    sync.set("provider", data.providers)
-    sync.set("provider_default", data.default)
-    sync.set("provider_loaded", true)
-    sync.set("provider_failed", false)
+    sync.set(storePath("provider", data.providers))
+    sync.set(storePath("provider_default", data.default))
+    sync.set(storePath("provider_loaded", true))
+    sync.set(storePath("provider_failed", false))
   }
 
   async function updateConfig(config: Record<string, unknown>) {
@@ -339,13 +340,13 @@ export function createDialogProviderOptions() {
       const available = data.all.find((item) => item.id === providerID) as
         | (typeof sync.data.provider)[number]
         | undefined
-      sync.set("provider_next", data)
+      sync.set(storePath("provider_next", data))
       if (providerID !== "ax-engine" && available && Object.keys(available.models).length > 0) {
         const existing = sync.data.provider.filter((item) => item.id !== providerID)
-        sync.set("provider", [...existing, available])
-        sync.set("provider_default", providerID, data.default[providerID] ?? "")
-        sync.set("provider_loaded", true)
-        sync.set("provider_failed", false)
+        sync.set(storePath("provider", [...existing, available]))
+        sync.set(storePath("provider_default", providerID, data.default[providerID] ?? ""))
+        sync.set(storePath("provider_loaded", true))
+        sync.set(storePath("provider_failed", false))
         provider = available
       }
     }
@@ -370,13 +371,13 @@ export function createDialogProviderOptions() {
       const available = data.all.find((item) => item.id === providerID) as
         | (typeof sync.data.provider)[number]
         | undefined
-      sync.set("provider_next", data)
+      sync.set(storePath("provider_next", data))
       if (available && Object.keys(available.models).length > 0) {
         const existing = sync.data.provider.filter((item) => item.id !== providerID)
-        sync.set("provider", [...existing, available])
-        sync.set("provider_default", providerID, data.default[providerID] ?? "")
-        sync.set("provider_loaded", true)
-        sync.set("provider_failed", false)
+        sync.set(storePath("provider", [...existing, available]))
+        sync.set(storePath("provider_default", providerID, data.default[providerID] ?? ""))
+        sync.set(storePath("provider_loaded", true))
+        sync.set(storePath("provider_failed", false))
         provider = available
       }
     }
@@ -1221,7 +1222,7 @@ function AutoMethod(props: AutoMethodProps) {
     }
   })
 
-  onMount(() => {
+  onSettled(() => {
     let cancelled = false
     void (async () => {
       const result = await sdk.client.provider.oauth.callback({

@@ -3,8 +3,9 @@ import { useLanguage } from "@tui/context/language"
 import { DialogFollowUps } from "../../component/dialog-follow-ups"
 import { useContentDimensions } from "@tui/context/content-dimensions"
 import { useSync } from "@tui/context/sync"
+import { storePath } from "@solidjs/signals"
 import { createMemo, createEffect, untrack, type Accessor, For, Match, Show, Switch } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import semver from "semver"
 import { useTheme } from "../../context/theme"
 import { Installation } from "@/installation"
@@ -186,12 +187,15 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
   // opens automatically the next time items are enqueued. Without this, a user
   // who collapsed a queue of 3+ items would see an empty collapsed section on
   // the next enqueue and have to manually expand it again.
-  createEffect(() => {
-    if (queued().length === 0) setExpanded("queued", true)
-  })
+  createEffect(
+    () => queued().length,
+    (length) => {
+      if (length === 0) setExpanded(storePath("queued", true))
+    },
+  )
 
   function updateQueue(item: DurableFollowUp) {
-    sync.set("task_queue", (rows) => [...rows.filter((row) => row.id !== item.id), item])
+    sync.set(storePath("task_queue", (rows) => [...rows.filter((row) => row.id !== item.id), item]))
   }
 
   async function queueOperation(run: () => Promise<void>) {
@@ -429,7 +433,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                   <box
                     flexDirection="row"
                     gap={1}
-                    onMouseDown={() => mcpEntries().length > 2 && setExpanded("mcp", !expanded.mcp)}
+                    onMouseDown={() => mcpEntries().length > 2 && setExpanded(storePath("mcp", !expanded.mcp))}
                   >
                     <Show when={mcpEntries().length > 2}>
                       <text fg={theme.text}>{expanded.mcp ? "−" : "+"}</text>
@@ -486,7 +490,9 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                     flexDirection="row"
                     gap={1}
                     justifyContent="space-between"
-                    onMouseDown={() => sync.data.debugEngine.plans.length > 2 && setExpanded("dre", !expanded.dre)}
+                    onMouseDown={() =>
+                      sync.data.debugEngine.plans.length > 2 && setExpanded(storePath("dre", !expanded.dre))
+                    }
                   >
                     <box flexDirection="row" gap={1}>
                       <Show when={sync.data.debugEngine.plans.length > 2}>
@@ -638,7 +644,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                   <box
                     flexDirection="row"
                     gap={1}
-                    onMouseDown={() => queued().length > 2 && setExpanded("queued", !expanded.queued)}
+                    onMouseDown={() => queued().length > 2 && setExpanded(storePath("queued", !expanded.queued))}
                   >
                     <Show when={queued().length > 2}>
                       <text fg={theme.text}>{expanded.queued ? "−" : "+"}</text>
@@ -732,7 +738,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                   <box
                     flexDirection="row"
                     gap={1}
-                    onMouseDown={() => todoRemaining() > 2 && setExpanded("todo", !expanded.todo)}
+                    onMouseDown={() => todoRemaining() > 2 && setExpanded(storePath("todo", !expanded.todo))}
                   >
                     <Show when={todoRemaining() > 2}>
                       <text fg={theme.text}>{expanded.todo ? "−" : "+"}</text>
@@ -849,7 +855,9 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                     flexDirection="row"
                     gap={1}
                     justifyContent="space-between"
-                    onMouseDown={() => workflowRuns().length > 2 && setExpanded("workflows", !expanded.workflows)}
+                    onMouseDown={() =>
+                      workflowRuns().length > 2 && setExpanded(storePath("workflows", !expanded.workflows))
+                    }
                   >
                     <box flexDirection="row" gap={1}>
                       <Show when={workflowRuns().length > 2}>
@@ -883,7 +891,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                     flexDirection="row"
                     gap={1}
                     justifyContent="space-between"
-                    onMouseDown={() => activity().length > 2 && setExpanded("activity", !expanded.activity)}
+                    onMouseDown={() => activity().length > 2 && setExpanded(storePath("activity", !expanded.activity))}
                   >
                     <box flexDirection="row" gap={1}>
                       <Show when={activity().length > 2}>
@@ -937,7 +945,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; statusTic
                     flexDirection="row"
                     gap={1}
                     justifyContent="space-between"
-                    onMouseDown={() => diff().length > 2 && setExpanded("diff", !expanded.diff)}
+                    onMouseDown={() => diff().length > 2 && setExpanded(storePath("diff", !expanded.diff))}
                   >
                     <box flexDirection="row" gap={1}>
                       <Show when={diff().length > 2}>

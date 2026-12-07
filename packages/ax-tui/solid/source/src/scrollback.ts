@@ -7,7 +7,8 @@ import {
   type ScrollbackSnapshot,
   type ScrollbackWriter,
 } from "@defai-digital/ax-tui"
-import { createSignal, type JSX } from "solid-js"
+import { createSignal } from "solid-js"
+import type { JSX } from "../jsx-runtime.js"
 import { RendererContext } from "./elements/index.js"
 import { _render as renderInternal, createComponent } from "./reconciler.js"
 
@@ -193,7 +194,7 @@ export function createScrollbackWriter(
     try {
       dispose = renderInternal(
         () =>
-          createComponent(RendererContext.Provider, {
+          createComponent(RendererContext, {
             get value() {
               return snapshotRenderer.renderer
             },

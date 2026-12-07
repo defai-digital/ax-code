@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { createRoot, createSignal, For, Show, type Setter } from "solid-js"
+import { flush, createRoot, createSignal, For, Show, type Setter } from "solid-js"
 import { SessionNavigation } from "../../../src/cli/tui/component/session-navigation"
 import { NavigationBar } from "../../../src/cli/tui/component/navigation-bar"
 import { Spinner } from "../../../src/cli/tui/component/spinner"
@@ -33,10 +33,7 @@ const mocked = vi.hoisted(() => ({
   ],
 }))
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 
 vi.mock("@tui/context/sync", () => ({
   useSync: () => ({
@@ -115,6 +112,7 @@ beforeEach(() => {
   mocked.revision = revision
   mocked.invalidate = () => {
     setRevision((value) => value + 1)
+    flush()
   }
   mocked.current = "root"
   mocked.permissions = {}
@@ -518,6 +516,7 @@ describe("navigation recovery entry and width selection", () => {
 
   test.each([26, 28, 30, 32, 34, 36, 38])("persists the %i-column width preset and closes the picker", (width) => {
     const tree = mount(DialogNavigationWidth)
+    flush()
     const options = tree.props.options as { title: string; value: number }[]
     expect(options.map((option) => option.value)).toEqual([26, 28, 30, 32, 34, 36, 38])
     expect(mocked.setSize).toHaveBeenCalledWith("medium")

@@ -30,7 +30,7 @@ const TUI_TRANSFORM_DEPENDENCIES = new Set([
   "@babel/core",
   "@babel/preset-typescript",
   "babel-plugin-module-resolver",
-  "babel-preset-solid",
+  "@solidjs/babel-plugin",
 ])
 
 /**

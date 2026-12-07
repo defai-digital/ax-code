@@ -1,30 +1,14 @@
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
-import { createRoot, createSignal } from "solid-js"
-import { createStore } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { flush, createRoot, createSignal } from "solid-js"
+import { createStore } from "solid-js"
 import { afterEach, expect, test, vi } from "vitest"
 import type { TuiRuntimeEvent } from "../../../src/cli/tui/context/sdk"
 import type { DurableFollowUp } from "../../../src/cli/tui/component/prompt/durable-follow-up"
 import { createFollowUpRefresh } from "../../../src/cli/tui/util/follow-up-refresh"
 
 // Node's default Solid entry is SSR; these lifecycle tests need the client runtime.
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
-vi.mock("solid-js/store", async () => {
-  const { createRequire } = await import("node:module")
-  const require = createRequire(import.meta.url)
-  require("solid-js/dist/solid.cjs")
-  const runtimePath = require.resolve("solid-js")
-  const previous = require.cache[runtimePath]
-  require.cache[runtimePath] = require.cache[require.resolve("solid-js/dist/solid.cjs")]
-  try {
-    return require("solid-js/store/dist/store.cjs") as typeof import("solid-js/store")
-  } finally {
-    if (previous) require.cache[runtimePath] = previous
-    else delete require.cache[runtimePath]
-  }
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 
 type RefreshOptions = Parameters<typeof createFollowUpRefresh>[0]
 const disposers: Array<() => void> = []
@@ -90,9 +74,10 @@ function setup(
       },
       state,
       sessionID,
-      update: (merge) => setState("task_queue", merge),
+      update: (merge) => setState(storePath("task_queue", merge)),
       onError: (error) => errors.push(error),
     })
+    flush()
     return { dispose, events, requests, errors, subscriptions, state, setState, setSession, setDirectory, setConnected }
   })
 }
@@ -110,16 +95,19 @@ test("refresh waits for readiness, scopes the request and does not refetch on ca
   const h = setup({ connected: false, loading: true })
   expect(h.requests).toHaveLength(0)
   h.setConnected(true)
+  flush()
   await settle()
   expect(h.requests).toHaveLength(0)
-  h.setState("status", "complete")
+  h.setState(storePath("status", "complete"))
+  flush()
   await settle()
   expect(h.requests).toHaveLength(1)
   expect(h.requests[0].url).toBe("http://localhost:4096/task-queue?sessionID=ses_one")
   const headers = new Headers(h.requests[0].init?.headers)
   expect(headers.get("x-ax-code-directory")).toBe(encodeURIComponent("/project/測試%"))
   expect(headers.get("x-opencode-directory")).toBe(headers.get("x-ax-code-directory"))
-  h.setState("task_queue", [row("event")])
+  h.setState(storePath("task_queue", [row("event")]))
+  flush()
   await settle()
   expect(h.requests).toHaveLength(1)
   h.requests[0].reply.resolve(Response.json([row("snapshot")]))
@@ -134,12 +122,15 @@ test("refresh waits for readiness, scopes the request and does not refetch on ca
 test("refresh preserves newer events, deletions and other sessions while removing stale rows", async () => {
   const original = row("a")
   const h = setup({ rows: [original, row("stale"), row("deleted"), row("other", "ses_two")] })
-  h.setState("task_queue", (current) => [
-    ...current
-      .filter((item) => item.id !== "deleted")
-      .map((item) => (item.id === "a" ? { ...item, status: "completed" } : item)),
-    row("event-new"),
-  ])
+  h.setState(
+    storePath("task_queue", (current) => [
+      ...current
+        .filter((item) => item.id !== "deleted")
+        .map((item) => (item.id === "a" ? { ...item, status: "completed" } : item)),
+      row("event-new"),
+    ]),
+  )
+  flush()
   h.events.emit("task.queue.deleted", {
     type: "task.queue.deleted",
     properties: { id: "deleted", projectID: "project_one" },
@@ -172,6 +163,7 @@ test.each(["server.connected", "server.resync_required"] as const)(
 test("session changes cancel refresh and encode the new session id", async () => {
   const h = setup()
   h.setSession("ses_two?x=1")
+  flush()
   await settle()
   expect(h.requests[0].init?.signal?.aborted).toBe(true)
   expect(h.requests[1].url).toBe("http://localhost:4096/task-queue?sessionID=ses_two%3Fx%3D1")
@@ -185,6 +177,7 @@ test("session changes cancel refresh and encode the new session id", async () =>
 test("directory changes cancel and fence old results", async () => {
   const h = setup()
   h.setDirectory("/other")
+  flush()
   await settle()
   expect(h.requests).toHaveLength(2)
   expect(h.requests[0].init?.signal?.aborted).toBe(true)

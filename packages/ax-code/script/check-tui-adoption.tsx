@@ -25,7 +25,7 @@ const { CommandProvider, useCommandDialog } = await import("../src/cli/tui/compo
 const { createCommandExecutor } = await import("../src/cli/tui/component/command-execution")
 const { DialogSelect } = await import("../src/cli/tui/ui/dialog-select")
 const { Keybinds } = await import("../src/config/schema")
-const { createEffect, createRoot, createSignal } = await import("solid-js")
+const { createEffect, createRoot, createSignal, flush } = await import("solid-js")
 const { DialogPrivateGpuConnect } = await import("../src/cli/tui/component/dialog-private-gpu")
 const { PRIVATE_GPU_VENDORS } = await import("../src/provider/private-gpu/presets")
 const { DialogImagePreview } = await import("../src/cli/tui/ui/dialog-image-preview")
@@ -99,9 +99,12 @@ function Controls() {
       onSelect: () => backgroundCommands++,
     },
   ])
-  createEffect(() => {
-    ready = kv.ready
-  })
+  createEffect(
+    () => kv.ready,
+    (value) => {
+      ready = value
+    },
+  )
   return null
 }
 function Providers(props: ParentProps) {
@@ -320,9 +323,11 @@ try {
       return dispose
     })
   const retireOwner = registerOwnerProbe(() => retiredCalls++)
+  flush()
   const retiredAction = commandAPI.trigger("test.replaced-owner")
   retireOwner()
   const removeReplacement = registerOwnerProbe(() => replacementCalls++)
+  flush()
   assert.equal((await retiredAction)?.status, "stale-context")
   assert.equal(retiredCalls, 0)
   assert.equal(replacementCalls, 0, "retired commands must not invoke a new owner with the same value")
@@ -386,16 +391,20 @@ try {
   const metadata = registry.search("test.async").find((entry) => entry.id.includes("test.async"))!
   assert.equal(metadata.title, "Renamed probe")
   setProbeEnabled(false)
+  flush()
   await setup.flush()
   assert.equal((await registry.execute(metadata.id)).status, "disabled")
   assert.equal(actionCalls, 1)
   setProbeEnabled(true)
+  flush()
   await setup.flush()
   const disabledDuringRefresh = commandAPI.trigger("test.async")
   setProbeEnabled(false)
+  flush()
   assert.equal((await disabledDuringRefresh)?.status, "disabled")
   assert.equal(actionCalls, 1, "a catalog refresh must recheck the live enabled state")
   setProbeEnabled(true)
+  flush()
   await setup.flush()
   commandAction = async () => {
     throw new Error("Expected command failure")
@@ -430,6 +439,7 @@ try {
   await setup.flush()
   commandScope = "session-c"
   dialog.replace(() => <text>Current dialog</text>)
+  flush()
   const currentDialog = dialog.stack.at(-1)
   delayed.resolve()
   await late

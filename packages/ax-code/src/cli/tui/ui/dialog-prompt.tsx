@@ -2,7 +2,8 @@ import { useLanguage } from "@tui/context/language"
 import { TextareaRenderable, TextAttributes } from "ax-tui"
 import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
-import { onCleanup, onMount, Show, type JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
+import { onCleanup, onSettled, Show } from "solid-js"
 import { scheduleMicrotaskTask } from "@tui/util/microtask"
 import { focusRenderable } from "@tui/util/renderable-safety"
 import { useToast } from "./toast"
@@ -65,7 +66,7 @@ export function DialogPrompt(props: DialogPromptProps) {
       })
   }
 
-  onMount(() => {
+  onSettled(() => {
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(
       () => {
@@ -75,7 +76,7 @@ export function DialogPrompt(props: DialogPromptProps) {
         name: "dialog-prompt-focus",
       },
     )
-    onCleanup(cancel)
+    return cancel
     textarea.gotoLineEnd()
   })
 

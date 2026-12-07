@@ -1,4 +1,5 @@
 import { useLanguage } from "@tui/context/language"
+import { storePath } from "@solidjs/signals"
 import { createMemo, createSignal } from "solid-js"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect } from "@tui/ui/dialog-select"
@@ -34,7 +35,7 @@ export function DialogFollowUps(props: { sessionID: string; onAttention: () => v
     durableFollowUps(sync.data.task_queue, props.sessionID, { includeHistory: history(), includeActive: true }),
   )
   const update = (item: DurableFollowUp) =>
-    sync.set("task_queue", (rows) => [...rows.filter((row) => row.id !== item.id), item])
+    sync.set(storePath("task_queue", (rows) => [...rows.filter((row) => row.id !== item.id), item]))
   const reopen = () =>
     dialog.replace(() => <DialogFollowUps sessionID={props.sessionID} onAttention={props.onAttention} />)
 

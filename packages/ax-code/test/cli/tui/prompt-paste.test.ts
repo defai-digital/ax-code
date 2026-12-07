@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import { PasteEvent } from "ax-tui"
 import { Filesystem } from "../../../src/util/filesystem"
 import { Clipboard } from "../../../src/cli/tui/util/clipboard"

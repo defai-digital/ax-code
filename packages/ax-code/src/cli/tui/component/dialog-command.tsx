@@ -27,7 +27,7 @@ const log = Log.create({ service: "tui.dialog-command" })
 const registrationOwner = Symbol("command-registration-owner")
 
 type Context = ReturnType<typeof init>
-const ctx = createContext<Context>()
+const CommandDialogContext = createContext<Context>()
 
 type Slash = {
   name: string
@@ -149,7 +149,7 @@ function init() {
     scope: () => applicationScope(),
     record: recordUsage,
   })
-  createEffect(() => executor.sync())
+  createEffect(entries, () => executor.sync())
   onCleanup(() => executor.dispose())
 
   async function runCommandAction(option: CommandOption, route: "keybind" | "trigger" | "slash", args?: string) {
@@ -268,7 +268,7 @@ function init() {
 }
 
 export function useCommandDialog() {
-  const value = useContext(ctx)
+  const value = useContext(CommandDialogContext)
   if (!value) {
     throw new Error("useCommandDialog must be used within a CommandProvider")
   }
@@ -291,7 +291,7 @@ export function CommandProvider(props: ParentProps) {
     }
   })
 
-  return <ctx.Provider value={value}>{props.children}</ctx.Provider>
+  return <CommandDialogContext value={value}>{props.children}</CommandDialogContext>
 }
 
 function DialogCommand(props: {

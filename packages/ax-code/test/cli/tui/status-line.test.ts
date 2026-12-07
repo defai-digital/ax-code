@@ -85,6 +85,6 @@ describe("status line prompt wiring", () => {
     const effect = prompt.slice(Math.max(0, interval - 2_000), interval + 2_000)
     expect(effect).toContain("if (stale) return")
     expect(effect).toContain("stale = true")
-    expect(effect).toContain("onCleanup(")
+    expect(effect).toContain("return () => {")
   })
 })

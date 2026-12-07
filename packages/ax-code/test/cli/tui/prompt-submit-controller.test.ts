@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest"
 import type { Session } from "@ax-code/sdk/v2"
 import { WorkMode } from "../../../src/mode/work-mode"
+import { createInitialSyncState } from "../../../src/cli/tui/context/sync-state"
 import {
   createPromptSubmitController,
   type PromptSubmitHost,
@@ -39,8 +40,15 @@ function setup(input: {
   const model = { providerID: "test-provider", modelID: "test-model" }
   const host: PromptSubmitHost = {
     input: { extmarks: { getAllForTypeId: () => [], clear: vi.fn() }, clear: vi.fn() },
-    store: { prompt: { input: input.text, parts: [] }, mode: input.mode, extmarkToPartIndex: new Map() },
-    setStore: vi.fn(),
+    store: {
+      prompt: { input: input.text, parts: [] },
+      mode: input.mode,
+      extmarkToPartIndex: new Map(),
+      placeholder: 0,
+    },
+    setStore: (update) => {
+      update(host.store)
+    },
     setExpandedPastes: vi.fn(),
     promptPartTypeId: () => 1,
     inputBlocked: () => false,
@@ -169,7 +177,7 @@ describe.each(WorkMode.ALL)("prompt submission in %s work mode", (workMode) => {
       expect(await requests[0].json()).toEqual({ agent: "build", model, command: text })
       expect(host.command.trySlash).not.toHaveBeenCalled()
       expect(host.history.append).toHaveBeenCalledWith({ input: text, parts: [], mode: "shell" })
-      expect(host.setStore).toHaveBeenCalledWith("mode", "normal")
+      expect(host.store.mode).toBe("normal")
       expect(host.toast.show).not.toHaveBeenCalled()
       expect(controller.submitInFlight).toBe(false)
     },
@@ -361,9 +369,10 @@ describe("prompt submission lifecycle", () => {
     vi.useFakeTimers()
     const { controller, host, create } = setupNewSession()
     let sessions: Session[] = []
-    host.sync.set = (key, update) => {
-      expect(key).toBe("session")
-      sessions = update(sessions)
+    const state = createInitialSyncState()
+    host.sync.set = (update) => {
+      update(state)
+      sessions = state.session
     }
 
     await controller.submit()

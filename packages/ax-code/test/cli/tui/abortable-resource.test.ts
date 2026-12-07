@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest"
 import { createRoot } from "solid-js"
-import { createAbortableResourceFetcher } from "../../../src/cli/tui/util/abortable-resource"
+import { createAbortableAsyncComputation } from "../../../src/cli/tui/util/abortable-resource"
 
-describe("createAbortableResourceFetcher", () => {
+describe("createAbortableAsyncComputation", () => {
   test("aborts the previous request and preserves the last value", async () => {
     await new Promise<void>((resolve, reject) =>
       createRoot((dispose) => {
         const aborted: string[] = []
-        const fetcher = createAbortableResourceFetcher<string, string>(async (source, signal) => {
+        const fetcher = createAbortableAsyncComputation<string, string>(async (source, signal) => {
           signal.addEventListener("abort", () => aborted.push(source), { once: true })
           return await new Promise<string>((innerResolve, innerReject) => {
             const timeout = setTimeout(() => innerResolve(source), source === "first" ? 50 : 0)
@@ -22,10 +22,7 @@ describe("createAbortableResourceFetcher", () => {
           })
         })
 
-        Promise.all([
-          Promise.resolve(fetcher("first", { value: "stable", refetching: false })),
-          Promise.resolve(fetcher("second", { value: "stable", refetching: false })),
-        ])
+        Promise.all([Promise.resolve(fetcher("first", "stable")), Promise.resolve(fetcher("second", "stable"))])
           .then(([first, second]) => {
             expect(first).toBe("stable")
             expect(second).toBe("second")
@@ -45,7 +42,7 @@ describe("createAbortableResourceFetcher", () => {
     await new Promise<void>((resolve, reject) =>
       createRoot((dispose) => {
         let aborted = false
-        const fetcher = createAbortableResourceFetcher<string, string>(async (_source, signal) => {
+        const fetcher = createAbortableAsyncComputation<string, string>(async (_source, signal) => {
           signal.addEventListener(
             "abort",
             () => {
@@ -60,7 +57,7 @@ describe("createAbortableResourceFetcher", () => {
           })
         })
 
-        const pending = Promise.resolve(fetcher("pending", { value: "stable", refetching: false }))
+        const pending = Promise.resolve(fetcher("pending", "stable"))
         dispose()
         pending
           .then((value: string | undefined) => {

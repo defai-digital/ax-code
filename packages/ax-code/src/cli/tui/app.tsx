@@ -14,21 +14,18 @@ import { Clipboard } from "@tui/util/clipboard"
 import { Selection } from "@tui/util/selection"
 import { TextAttributes, resolveRenderLib, type MouseEvent } from "ax-tui"
 import { RouteProvider, useRoute } from "@tui/context/route"
+import { storePath } from "@solidjs/signals"
 import {
   type Component,
-  Switch,
-  Match,
   createEffect,
   createMemo,
-  ErrorBoundary,
+  Errored,
   createSignal,
-  onMount,
-  batch,
+  onSettled,
   Show,
-  on,
   onCleanup,
 } from "solid-js"
-import { Dynamic } from "solid-js/web"
+import { dynamicComponent } from "solid-js"
 import { win32DisableProcessedInput, win32FlushInputBuffer, win32InstallCtrlCGuard } from "./win32"
 import { Flag } from "@/flag/flag"
 import { WorkMode } from "@/mode/work-mode"
@@ -203,10 +200,10 @@ export function tui(input: TuiInput) {
               return <InlineRoot input={input} profile={renderProfile} onExit={onExit} />
             }
             return (
-              <ErrorBoundary
+              <Errored
                 fallback={(error, reset) => (
                   <ErrorComponent
-                    error={error}
+                    error={error() as Error}
                     reset={reset}
                     onExit={onExit}
                     mode={FALLBACK_COLOR_MODE}
@@ -264,7 +261,7 @@ export function tui(input: TuiInput) {
                     </KVProvider>
                   </ExitProvider>
                 </ArgsProvider>
-              </ErrorBoundary>
+              </Errored>
             )
           },
           undefined,
@@ -376,31 +373,37 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     sdk,
     state: sync.data,
     sessionID: () => (route.data.type === "session" ? route.data.sessionID : undefined),
-    update: (merge) => sync.set("task_queue", merge),
+    update: (merge) => sync.set(storePath("task_queue", merge)),
     onError: (error) => {
       Log.Default.warn("follow-up refresh failed", { error })
       toast.show({ message: uiText("ui.savedFollowUpsCouldNotBeRefreshedReconnectToRetry"), variant: "warning" })
     },
   })
-  createEffect(() => {
-    const pressure = sync.data.memory_pressure
-    if (!pressure) return
-    Log.Default.warn("tui heap pressure high", { ratio: pressure.ratio })
-    toast.show({
-      message: uiText("ui.memoryPressure", { percent: String(Math.round(pressure.ratio * 100)) }),
-      variant: "warning",
-    })
-  })
+  createEffect(
+    () => sync.data.memory_pressure,
+    (pressure) => {
+      if (!pressure) return
+      Log.Default.warn("tui heap pressure high", { ratio: pressure.ratio })
+      toast.show({
+        message: uiText("ui.memoryPressure", { percent: String(Math.round(pressure.ratio * 100)) }),
+        variant: "warning",
+      })
+    },
+  )
   const [tuiMcpActive, setTuiMcpActive] = createSignal(false)
   const promptRef = usePromptRef()
   const wikiDraftActive = createMemo(() => !!promptRef.current?.current.input.trim())
-  createEffect(() => {
-    const agent = local.agent.current().name
-    sdk.directory
-    const active = wikiDraftActive()
-    const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
-    void wikiVisualization.enable(agent, active, sessionID)
-  })
+  createEffect(
+    () => ({
+      agent: local.agent.current().name,
+      directory: sdk.directory,
+      active: wikiDraftActive(),
+      sessionID: route.data.type === "session" ? route.data.sessionID : undefined,
+    }),
+    ({ agent, active, sessionID }) => {
+      void wikiVisualization.enable(agent, active, sessionID)
+    },
+  )
   const [sessionRoute, setSessionRoute] = createSignal<Component | undefined>()
   // Short-lived paired animation overlay. Manual preview is always
   // available; startup playback is on by default (`digital_code_on_start`
@@ -434,13 +437,11 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     startOpeningOverlay(style)
   }
   const endDigitalCode = (reason: DigitalCodeDoneReason = "timeout") => {
-    batch(() => {
-      setDigitalCodePlaying(false)
-      if (startupRainPhase() !== "rain") return
-      // Startup rain hands off to the brand logo; an explicit skip goes
-      // straight to the working screen. Completion plays are already in "app".
-      setStartupRainPhase(reason === "skip" ? completeStartupRain() : startupRainAfterPlayback())
-    })
+    setDigitalCodePlaying(false)
+    if (startupRainPhase() !== "rain") return
+    // Startup rain hands off to the brand logo; an explicit skip goes
+    // straight to the working screen. Completion plays are already in "app".
+    setStartupRainPhase(reason === "skip" ? completeStartupRain() : startupRainAfterPlayback())
   }
   const endStartupLogo = () => {
     if (startupRainShowsLogo(startupRainPhase())) setStartupRainPhase(completeStartupRain())
@@ -479,22 +480,18 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     return created
   }
   const endReverseDigitalCode = () => {
-    batch(() => {
-      setReverseRainPlaying(false)
-      const settle = settleReverseRain
-      settleReverseRain = undefined
-      reverseRainDone = undefined
-      settle?.()
-    })
+    setReverseRainPlaying(false)
+    const settle = settleReverseRain
+    settleReverseRain = undefined
+    reverseRainDone = undefined
+    settle?.()
   }
   const playExitDigitalCode = () => {
     exiting = true
     // Cancel every startup phase before KV readiness or a playback callback
     // can start another overlay above the ending video.
-    batch(() => {
-      setStartupRainPhase(completeStartupRain())
-      setDigitalCodePlaying(false)
-    })
+    setStartupRainPhase(completeStartupRain())
+    setDigitalCodePlaying(false)
     if (!shouldPlayExitDigitalCode({ animationsEnabled: kv.get("animations_enabled", true) })) return Promise.resolve()
     return playReverseDigitalCode()
   }
@@ -505,30 +502,27 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     settleReverseRain = undefined
     reverseRainDone = undefined
   })
-  createEffect(() => {
-    // Selection is not checked here on purpose: a selection can only appear
-    // under the overlays through the keys they pass through, and the overlays
-    // yield on their own the moment `renderer.hasSelection` becomes true. This
-    // stop path therefore only has to guard dialogs. The ending overlay captures
-    // input, so it must be stopped too, or an asynchronously opened dialog is
-    // left hidden behind a keyboard-blocking surface.
-    const plan = interruptOverlayPlan({
-      interrupted: shouldStopDigitalCode({ dialogOpen: dialog.stack.length > 0, hasSelection: false }),
-      opening: digitalCodePlaying(),
-      ending: reverseRainPlaying(),
-      startupPhase: startupRainPhase(),
-    })
-    if (!plan.opening && !plan.ending && !plan.startup) return
-    batch(() => {
+  // Selection is intentionally excluded: overlays yield as soon as a selection
+  // appears, but dialogs must interrupt keyboard-blocking overlays.
+  createEffect(
+    () =>
+      interruptOverlayPlan({
+        interrupted: shouldStopDigitalCode({ dialogOpen: dialog.stack.length > 0, hasSelection: false }),
+        opening: digitalCodePlaying(),
+        ending: reverseRainPlaying(),
+        startupPhase: startupRainPhase(),
+      }),
+    (plan) => {
+      if (!plan.opening && !plan.ending && !plan.startup) return
       if (plan.opening) setDigitalCodePlaying(false)
       if (plan.ending) endReverseDigitalCode()
       if (plan.startup) setStartupRainPhase("app")
-    })
-  })
+    },
+  )
   let sessionRoutePromise: Promise<Component> | undefined
   let sessionRouteLoadFailed = false
 
-  onMount(() => {
+  onSettled(() => {
     recordTuiStartupOnce("tui.startup.appMounted", { route: route.data.type })
   })
 
@@ -538,48 +532,47 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   // off via AX_CODE_NERD_FONT=0. An in-app hint beats docs-only, and the app
   // must not rewrite terminal settings it does not own.
   let wtFontHintShown = false
-  createEffect(() => {
-    if (wtFontHintShown || !kv.ready) return
-    wtFontHintShown = true
-    if (!isWindowsTerminal()) return
-    if (Flag.AX_CODE_NERD_FONT_ENV === false) return
-    const enabled = resolveNerdFontEnabled({
-      env: Flag.AX_CODE_NERD_FONT_ENV,
-      kv: kv.get(NERD_FONT_KV_KEY),
-      detected: false,
-    })
-    if (enabled || kv.get("wt_nerd_font_hint_seen", false)) return
-    kv.set("wt_nerd_font_hint_seen", true)
-    toast.show({
-      variant: "info",
-      message: `For file icons in Windows Terminal, install "Cascadia Code NF" and set it as your profile font (Settings > Profiles > Appearance).`,
-      duration: 8000,
-    })
-  })
+  createEffect(
+    () => kv.ready,
+    (ready) => {
+      if (wtFontHintShown || !ready) return
+      wtFontHintShown = true
+      if (!isWindowsTerminal()) return
+      if (Flag.AX_CODE_NERD_FONT_ENV === false) return
+      const enabled = resolveNerdFontEnabled({
+        env: Flag.AX_CODE_NERD_FONT_ENV,
+        kv: kv.get(NERD_FONT_KV_KEY),
+        detected: false,
+      })
+      if (enabled || kv.get("wt_nerd_font_hint_seen", false)) return
+      kv.set("wt_nerd_font_hint_seen", true)
+      toast.show({
+        variant: "info",
+        message: `For file icons in Windows Terminal, install "Cascadia Code NF" and set it as your profile font (Settings > Profiles > Appearance).`,
+        duration: 8000,
+      })
+    },
+  )
 
   // Startup flourish: cover the main chrome from the first paint, then play
   // rain once kv.json has loaded. Reading before kv.ready would ignore a
   // persisted opt-out (the default is true). A dialog or selection drops the
   // cover so it never hides an interactive surface.
   createEffect(
-    on(
-      () => kv.ready,
-      (ready) => {
-        if (startupRainPhase() !== "hold") return
-        const next = resolveStartupRainPhase({
-          phase: "hold",
-          ready,
-          enabled: kv.get("digital_code_on_start", DIGITAL_CODE_ON_START_DEFAULT),
-          animationsEnabled: kv.get("animations_enabled", true),
-          dialogOpen: dialog.stack.length > 0,
-        })
-        if (next === "hold") return
-        batch(() => {
-          setStartupRainPhase(next)
-          if (next === "rain") startOpeningOverlay(animationPair.opening)
-        })
-      },
-    ),
+    () => kv.ready,
+    (ready) => {
+      if (startupRainPhase() !== "hold") return
+      const next = resolveStartupRainPhase({
+        phase: "hold",
+        ready,
+        enabled: kv.get("digital_code_on_start", DIGITAL_CODE_ON_START_DEFAULT),
+        animationsEnabled: kv.get("animations_enabled", true),
+        dialogOpen: dialog.stack.length > 0,
+      })
+      if (next === "hold") return
+      setStartupRainPhase(next)
+      if (next === "rain") startOpeningOverlay(animationPair.opening)
+    },
   )
 
   // Fatal backend exit (internal transport): the wire-death sentinel is
@@ -587,16 +580,18 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   // Everything downstream (RPC, streaming) is dead at that point, so surface
   // a blocking dialog once instead of letting the UI look alive-but-frozen.
   let backendDeathDialogShown = false
-  createEffect(() => {
-    if (backendDeathDialogShown) return
-    if (sdk.connectionStatus?.error !== TUI_BACKEND_EXITED) return
-    backendDeathDialogShown = true
-    void DialogAlert.show(
-      dialog,
-      "Backend process exited",
-      "The ax-code backend process stopped unexpectedly. Sessions are saved on disk — restart ax-code to continue.",
-    ).then(() => exit())
-  })
+  createEffect(
+    () => sdk.connectionStatus?.error,
+    (error) => {
+      if (backendDeathDialogShown || error !== TUI_BACKEND_EXITED) return
+      backendDeathDialogShown = true
+      void DialogAlert.show(
+        dialog,
+        "Backend process exited",
+        "The ax-code backend process stopped unexpectedly. Sessions are saved on disk — restart ax-code to continue.",
+      ).then(() => exit())
+    },
+  )
 
   useResizeInputRecovery(dimensions)
 
@@ -693,34 +688,30 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   const [terminalTitleEnabled, setTerminalTitleEnabled] = createSignal(kv.get("terminal_title_enabled", true))
   const [navigationExpanded, setNavigationExpanded] = createSignal<ReadonlySet<string>>(new Set())
   createEffect(
-    on(
-      () => sdk.directory ?? sync.data.path.directory,
-      () => setNavigationExpanded(new Set<string>()),
-    ),
+    () => sdk.directory ?? sync.data.path.directory,
+    () => {
+      setNavigationExpanded(new Set<string>())
+    },
   )
   createEffect(
-    on(
-      () =>
-        [
-          route.data.type === "session" ? route.data.sessionID : undefined,
-          sdk.directory ?? sync.data.path.directory,
-          sync.data.session_loaded,
-        ] as const,
-      ([current, directory]) => {
-        const byID = new Map(
-          sync.data.session
-            .filter((session) => session.directory === directory)
-            .map((session) => [session.id, session]),
-        )
-        const ancestors = new Set<string>()
-        let id = current
-        while (id && !ancestors.has(id)) {
-          ancestors.add(id)
-          id = byID.get(id)?.parentID
-        }
-        setNavigationExpanded((previous) => new Set([...previous, ...ancestors]))
-      },
-    ),
+    () =>
+      [
+        route.data.type === "session" ? route.data.sessionID : undefined,
+        sdk.directory ?? sync.data.path.directory,
+        sync.data.session_loaded,
+      ] as const,
+    ([current, directory]) => {
+      const byID = new Map(
+        sync.data.session.filter((session) => session.directory === directory).map((session) => [session.id, session]),
+      )
+      const ancestors = new Set<string>()
+      let id = current
+      while (id && !ancestors.has(id)) {
+        ancestors.add(id)
+        id = byID.get(id)?.parentID
+      }
+      setNavigationExpanded((previous) => new Set([...previous, ...ancestors]))
+    },
   )
   const navigation = createMemo(() =>
     navigationLayout(dimensions().width, kv.get("navigation_visible", true), kv.get("navigation_width")),
@@ -756,19 +747,26 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   // text itself is the composed title below; the existing footer busy
   // indicator keeps its own animation. Neither surface includes session
   // content or paths.
-  createEffect(() => {
-    setTuiTerminalProgress(terminalTitleEnabled() && sessionWorking(), renderProfile)
-    const status = route.data.type === "session" ? sync.data.session_status?.[route.data.sessionID] : undefined
-    setTuiProgramChrome(
-      {
-        enabled: terminalTitleEnabled(),
-        busy: sessionWorking(),
-        animations: kv.get("animations_enabled", true),
-        statusText: t(status?.type === "retry" ? "ui.retrying" : "ui.working"),
-      },
-      renderProfile,
-    )
-  })
+  createEffect(
+    () => ({
+      enabled: terminalTitleEnabled(),
+      working: sessionWorking(),
+      status: route.data.type === "session" ? sync.data.session_status?.[route.data.sessionID] : undefined,
+      animations: kv.get("animations_enabled", true),
+    }),
+    ({ enabled, working, status, animations }) => {
+      setTuiTerminalProgress(enabled && working, renderProfile)
+      setTuiProgramChrome(
+        {
+          enabled,
+          busy: working,
+          animations,
+          statusText: t(status?.type === "retry" ? "ui.retrying" : "ui.working"),
+        },
+        renderProfile,
+      )
+    },
+  )
   // Progress and SDK timers live outside Solid's cleanup tracking. Stop both
   // when an error boundary replaces the app, before they can re-arm a stale
   // indicator on the fatal-error screen.
@@ -832,66 +830,85 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       sessionTitle: session && !SessionApi.isDefaultTitle(session.title) ? session.title : undefined,
     })
   })
-  createEffect(() => {
-    if (!terminalTitleEnabled()) {
-      clearTuiTerminalTitle(renderProfile)
-      return
-    }
-    setTuiTerminalTitle(terminalTitle(), renderProfile)
-  })
-  createEffect(() => {
-    const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
-    const status = sessionID === undefined ? undefined : sync.data.session_status?.[sessionID]?.type
-    const activity = sessionID === undefined ? undefined : turnActivity()?.get(sessionID)
-    const failedMembers = activity?.members
-      .filter(({ id }) => {
-        const last = sync.data.message[id]?.findLast((message) => message.role === "assistant")
-        return last?.role === "assistant" && !!last.error
+  createEffect(
+    () => ({ enabled: terminalTitleEnabled(), title: terminalTitle() }),
+    ({ enabled, title }) => {
+      if (!enabled) {
+        clearTuiTerminalTitle(renderProfile)
+        return
+      }
+      setTuiTerminalTitle(title, renderProfile)
+    },
+  )
+  createEffect(
+    () => {
+      const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
+      const activity = sessionID === undefined ? undefined : turnActivity()?.get(sessionID)
+      return {
+        sessionID,
+        status: sessionID === undefined ? undefined : sync.data.session_status?.[sessionID]?.type,
+        activity,
+        failedMembers: activity?.members
+          .filter(({ id }) => {
+            const last = sync.data.message[id]?.findLast((message) => message.role === "assistant")
+            return last?.role === "assistant" && !!last.error
+          })
+          .map(({ id }) => id),
+        ready: sdk.sseConnected && sync.data.status === "complete" && sync.data.session_loaded,
+      }
+    },
+    ({ sessionID, status, activity, failedMembers, ready }) => {
+      const key = turnComplete.update(sessionID, status, {
+        members: activity?.members,
+        pending: activity?.attention,
+        ready,
+        failedMembers,
       })
-      .map(({ id }) => id)
-    const key = turnComplete.update(sessionID, status, {
-      members: activity?.members,
-      pending: activity?.attention,
-      ready: sdk.sseConnected && sync.data.status === "complete" && sync.data.session_loaded,
-      failedMembers,
-    })
-    if (!key || sessionID === undefined) return
-    if (!notificationsEnabled()) return
-    const session = sync.session.get(sessionID)
-    const sessionTitle = session && !SessionApi.isDefaultTitle(session.title) ? session.title : undefined
-    notifyTerminal({
-      title: "ax-code",
-      body: sessionTitle ? `Session idle: ${sessionTitle}` : "Session idle",
-      key,
-    })
-    notifyAudioEvent({ kind: "complete", source: sessionTitle, settings: audioNotifySettings(), key })
-  })
+      if (!key || sessionID === undefined || !notificationsEnabled()) return
+      const session = sync.session.get(sessionID)
+      const sessionTitle = session && !SessionApi.isDefaultTitle(session.title) ? session.title : undefined
+      notifyTerminal({
+        title: "ax-code",
+        body: sessionTitle ? `Session idle: ${sessionTitle}` : "Session idle",
+        key,
+      })
+      notifyAudioEvent({ kind: "complete", source: sessionTitle, settings: audioNotifySettings(), key })
+    },
+  )
 
   // Notify when a permission approval or question is pending. The request's
   // own id is the fire-once key, so a request notifies exactly once.
-  createEffect(() => {
-    if (!notificationsEnabled()) return
-    for (const requests of Object.values(sync.data.permission)) {
-      for (const request of requests) {
-        const key = `permission:${request.id}`
-        notifyTerminal({ title: "ax-code", body: "Permission requested", key })
-        notifyAudioEvent({ kind: "permission", source: request.permission, settings: audioNotifySettings(), key })
+  createEffect(
+    () => ({
+      enabled: notificationsEnabled(),
+      permissions: sync.data.permission,
+      questions: sync.data.question,
+      audio: audioNotifySettings(),
+    }),
+    ({ enabled, permissions, questions, audio }) => {
+      if (!enabled) return
+      for (const requests of Object.values(permissions)) {
+        for (const request of requests) {
+          const key = `permission:${request.id}`
+          notifyTerminal({ title: "ax-code", body: "Permission requested", key })
+          notifyAudioEvent({ kind: "permission", source: request.permission, settings: audio, key })
+        }
       }
-    }
-    for (const requests of Object.values(sync.data.question)) {
-      for (const request of requests) {
-        const key = `question:${request.id}`
-        notifyTerminal({ title: "ax-code", body: "Question from agent", key })
-        const first = request.questions[0]
-        notifyAudioEvent({
-          kind: "question",
-          source: first?.header || first?.question,
-          settings: audioNotifySettings(),
-          key,
-        })
+      for (const requests of Object.values(questions)) {
+        for (const request of requests) {
+          const key = `question:${request.id}`
+          notifyTerminal({ title: "ax-code", body: "Question from agent", key })
+          const first = request.questions[0]
+          notifyAudioEvent({
+            kind: "question",
+            source: first?.header || first?.question,
+            settings: audio,
+            key,
+          })
+        }
       }
-    }
-  })
+    },
+  )
 
   // In-TUI notice for requests the current route cannot answer: the session
   // route renders permission/question prompts only for the open session's
@@ -900,50 +917,58 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   // out (PRD-2026-09-12). Fire-once per request; opening the named session
   // renders the pending prompt there.
   const pendingRequests = createPendingRequestTracker()
-  createEffect(() => {
-    const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
-    const family = familySessionIDs(sync.data.session, sessionID, sync.sessionTree?.())
-    const outside = [
-      ...outsideFamilyRequests(sync.data.permission, family).map((request) => ({
-        ...request,
-        kind: "approval" as const,
-      })),
-      ...outsideFamilyRequests(sync.data.question, family).map((request) => ({
-        ...request,
-        kind: "question" as const,
-      })),
-    ]
-    for (const request of pendingRequests.update(outside)) {
-      const session = sync.session.get(request.sessionID)
-      const title = session && !SessionApi.isDefaultTitle(session.title) ? session.title : "another session"
-      toast.show({
-        message:
-          request.kind === "approval"
-            ? `Approval needed in "${title}" — use /attention to open it`
-            : `Question from the agent in "${title}" — use /attention to open it`,
-        variant: "warning",
-        duration: 8_000,
+  createEffect(
+    () => {
+      const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
+      const family = familySessionIDs(sync.data.session, sessionID, sync.sessionTree?.())
+      return [
+        ...outsideFamilyRequests(sync.data.permission, family).map((request) => ({
+          ...request,
+          kind: "approval" as const,
+        })),
+        ...outsideFamilyRequests(sync.data.question, family).map((request) => ({
+          ...request,
+          kind: "question" as const,
+        })),
+      ]
+    },
+    (outside) => {
+      for (const request of pendingRequests.update(outside)) {
+        const session = sync.session.get(request.sessionID)
+        const title = session && !SessionApi.isDefaultTitle(session.title) ? session.title : "another session"
+        toast.show({
+          message:
+            request.kind === "approval"
+              ? `Approval needed in "${title}" — use /attention to open it`
+              : `Question from the agent in "${title}" — use /attention to open it`,
+          variant: "warning",
+          duration: 8_000,
+        })
+      }
+    },
+  )
+
+  createEffect(
+    () => ({ loaded: sync.data.provider_loaded, model: local.model.current() }),
+    ({ loaded, model }) => {
+      if (!loaded || !model) return
+      void sync.runtime
+        .syncSuperLong({ model: providerModelKey(model) })
+        .catch((error) => Log.Default.warn("failed to sync super-long for active model", { error }))
+    },
+  )
+
+  createEffect(
+    () => route.data.type,
+    (type) => {
+      if (type !== "session") return
+      void ensureSessionRouteLoaded("route").catch((error) => {
+        handleSessionRouteLoadFailure(error, { source: "route", navigateHome: true })
       })
-    }
-  })
+    },
+  )
 
-  createEffect(() => {
-    if (!sync.data.provider_loaded) return
-    const model = local.model.current()
-    if (!model) return
-    void sync.runtime
-      .syncSuperLong({ model: providerModelKey(model) })
-      .catch((error) => Log.Default.warn("failed to sync super-long for active model", { error }))
-  })
-
-  createEffect(() => {
-    if (route.data.type !== "session") return
-    void ensureSessionRouteLoaded("route").catch((error) => {
-      handleSessionRouteLoadFailure(error, { source: "route", navigateHome: true })
-    })
-  })
-
-  onMount(() => {
+  onSettled(() => {
     const cancel = scheduleDeferredStartupTask(
       () =>
         ensureSessionRouteLoaded("startup-preload")
@@ -955,7 +980,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         name: "session-route-startup-preload",
       },
     )
-    onCleanup(cancel)
+    return cancel
   })
 
   async function putJsonWithTimeout(
@@ -1053,7 +1078,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   const smartLlmToggle = createBooleanRuntimeToggle({
     endpoint: "/smart-llm",
     getCurrent: () => sync.data.smartLlm,
-    setCurrent: (value) => sync.set("smartLlm", value),
+    setCurrent: (value) => sync.set(storePath("smartLlm", value)),
     label: {
       warn: "failed to update smart llm setting",
       message: uiText("ui.failedToSaveFastModelRoutingSetting"),
@@ -1073,8 +1098,8 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     const controller = new AbortController()
     runModeController = controller
     const desired = runModeFlags(mode)
-    sync.set("autonomous", desired.autonomous)
-    sync.set("superLong", desired.superLong)
+    sync.set(storePath("autonomous", desired.autonomous))
+    sync.set(storePath("superLong", desired.superLong))
     // Track which steps actually landed so a mid-sequence failure rolls
     // the client back to what the server really holds, not to `previous`.
     const applied = { ...previous }
@@ -1089,8 +1114,8 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     })().catch((error) => {
       if (controller.signal.aborted || runModeController !== controller) return
       Log.Default.warn("failed to update run mode", { error, mode })
-      sync.set("autonomous", applied.autonomous)
-      sync.set("superLong", applied.superLong)
+      sync.set(storePath("autonomous", applied.autonomous))
+      sync.set(storePath("superLong", applied.superLong))
       toast.show({
         message: error instanceof Error ? error.message : "Failed to save run mode",
         variant: "error",
@@ -1160,18 +1185,19 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     attemptFork(1)
   }
 
-  onMount(() => {
-    batch(() => {
+  createEffect(
+    () => args.sessionID,
+    (sessionID) => {
       if (args.agent) local.agent.set(args.agent)
       // Handle --session without --fork immediately (fork is handled in createEffect below)
-      if (args.sessionID && !args.fork) {
+      if (sessionID && !args.fork) {
         route.navigate({
           type: "session",
-          sessionID: args.sessionID,
+          sessionID,
         })
       }
-    })
-  })
+    },
+  )
 
   let continued = false
   const continueWithSession = (sessionID: string) => {
@@ -1183,89 +1209,97 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     }
   }
   let continueFallbackStarted = false
-  createEffect(() => {
-    if (continued || !sync.data.session_loaded || !args.continue) return
-    const match = sync.data.session
-      .toSorted((a, b) => b.time.updated - a.time.updated)
-      .find((x) => x.parentID === undefined)?.id
-    if (match) {
-      continueWithSession(match)
-      return
-    }
-    // The bootstrap session list is bounded by a ~30-day window
-    // (sync-bootstrap-request.ts passes `start`), so a last session older than
-    // that leaves `sync.data.session` empty here and --continue silently
-    // no-ops. Fall back to a one-shot UNBOUNDED session.list before giving up;
-    // toast if there is genuinely nothing to continue. Runs at most once.
-    if (continueFallbackStarted) return
-    continueFallbackStarted = true
-    const notify = () => toast.show({ message: uiText("ui.noPreviousSessionToContinue"), variant: "info" })
-    sdk.client.session
-      .list({})
-      .then((result) => {
-        if (continued) return
-        if (result.error) {
-          Log.Default.warn("failed to list sessions for --continue", { error: result.error })
+  createEffect(
+    () => ({ loaded: sync.data.session_loaded, sessions: sync.data.session }),
+    ({ loaded, sessions }) => {
+      if (continued || !loaded || !args.continue) return
+      const match = sessions
+        .toSorted((a, b) => b.time.updated - a.time.updated)
+        .find((x) => x.parentID === undefined)?.id
+      if (match) {
+        continueWithSession(match)
+        return
+      }
+      // The bootstrap session list is bounded by a ~30-day window
+      // (sync-bootstrap-request.ts passes `start`), so a last session older than
+      // that leaves `sync.data.session` empty here and --continue silently
+      // no-ops. Fall back to a one-shot UNBOUNDED session.list before giving up;
+      // toast if there is genuinely nothing to continue. Runs at most once.
+      if (continueFallbackStarted) return
+      continueFallbackStarted = true
+      const notify = () => toast.show({ message: uiText("ui.noPreviousSessionToContinue"), variant: "info" })
+      sdk.client.session
+        .list({})
+        .then((result) => {
+          if (continued) return
+          if (result.error) {
+            Log.Default.warn("failed to list sessions for --continue", { error: result.error })
+            notify()
+            return
+          }
+          const fallback = (result.data ?? [])
+            .filter((x) => x.parentID === undefined)
+            .toSorted((a, b) => b.time.updated - a.time.updated)[0]?.id
+          if (fallback) {
+            continueWithSession(fallback)
+            return
+          }
           notify()
-          return
-        }
-        const fallback = (result.data ?? [])
-          .filter((x) => x.parentID === undefined)
-          .toSorted((a, b) => b.time.updated - a.time.updated)[0]?.id
-        if (fallback) {
-          continueWithSession(fallback)
-          return
-        }
-        notify()
-      })
-      .catch((error) => {
-        if (continued) return
-        Log.Default.warn("failed to list sessions for --continue", { error })
-        notify()
-      })
-  })
+        })
+        .catch((error) => {
+          if (continued) return
+          Log.Default.warn("failed to list sessions for --continue", { error })
+          notify()
+        })
+    },
+  )
 
   // Session-first launch (ADR-035): when no explicit --session/--continue/--prompt
   // is given and AX_CODE_TUI_SESSION_FIRST is enabled, auto-resume the most recent
   // session instead of landing on the home/new-session screen.
   let sessionFirstApplied = false
-  createEffect(() => {
-    if (sessionFirstApplied || !sync.data.session_loaded) return
-    if (!Flag.AX_CODE_TUI_SESSION_FIRST) return
-    if (args.sessionID || args.continue || args.prompt) return
-    if (route.data.type !== "home") return
-    const recentSessionIDs = sync.data.session
-      .filter((x) => x.parentID === undefined)
-      .toSorted((a, b) => b.time.updated - a.time.updated)
-      .map((x) => x.id)
-    const decision = resolveSessionFirstRoute({
-      recentSessionIDs,
-      hasProjectContext: true,
-    })
-    if (decision.type === "session") {
-      sessionFirstApplied = true
-      recordTuiStartupOnce("tui.startup.sessionFirst", { sessionID: decision.sessionID })
-      route.navigate({ type: "session", sessionID: decision.sessionID })
-    }
-  })
+  createEffect(
+    () => ({ loaded: sync.data.session_loaded, routeType: route.data.type, sessions: sync.data.session }),
+    ({ loaded, routeType, sessions }) => {
+      if (sessionFirstApplied || !loaded) return
+      if (!Flag.AX_CODE_TUI_SESSION_FIRST) return
+      if (args.sessionID || args.continue || args.prompt) return
+      if (routeType !== "home") return
+      const recentSessionIDs = sessions
+        .filter((x) => x.parentID === undefined)
+        .toSorted((a, b) => b.time.updated - a.time.updated)
+        .map((x) => x.id)
+      const decision = resolveSessionFirstRoute({
+        recentSessionIDs,
+        hasProjectContext: true,
+      })
+      if (decision.type === "session") {
+        sessionFirstApplied = true
+        recordTuiStartupOnce("tui.startup.sessionFirst", { sessionID: decision.sessionID })
+        route.navigate({ type: "session", sessionID: decision.sessionID })
+      }
+    },
+  )
 
   // Handle --session with --fork: wait for the session list to settle before forking
   // (session list loads in non-blocking phase for --session, so we must wait for it
   // to avoid a race where reconcile overwrites the newly forked session)
   let startupForkStarted = false
-  createEffect(() => {
-    if (startupForkStarted || !sync.data.session_loaded || !args.sessionID || !args.fork) return
-    startupForkStarted = true
-    forkSessionWithRetries({ sessionID: args.sessionID, source: "startup" })
-  })
+  createEffect(
+    () => sync.data.session_loaded,
+    (loaded) => {
+      if (startupForkStarted || !loaded || !args.sessionID || !args.fork) return
+      startupForkStarted = true
+      forkSessionWithRetries({ sessionID: args.sessionID, source: "startup" })
+    },
+  )
 
   // Offer setup once on a fresh interactive install, after bootstrap. Never
   // replace an active dialog or interrupt a restored session or --prompt.
   let setupOffered = false
-  createEffect(() => {
-    if (
-      setupOffered ||
-      !shouldOfferSetup({
+  createEffect(
+    () =>
+      shouldOfferSetup({
         kvReady: kv.ready,
         seen: kv.get("setup_seen_v1", false),
         providerLoaded: sync.data.provider_loaded,
@@ -1277,19 +1311,27 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         explicitLaunch: !!(args.prompt || args.sessionID || args.continue || args.fork),
         atHome: route.data.type === "home",
         dialogOpen: dialog.stack.length > 0,
-      })
-    )
-      return
-    setupOffered = true
-    dialog.replace(() => <DialogSetup />)
-  })
+      }),
+    (offer) => {
+      if (setupOffered || !offer) return
+      setupOffered = true
+      dialog.replace(() => <DialogSetup />)
+    },
+  )
 
-  createEffect(() => {
-    if (!kv.ready || !kv.get("setup_resume_v1", false) || dialog.stack.length > 0) return
-    kv.set("setup_resume_v1", false)
-    if (args.prompt || args.sessionID || args.continue || args.fork) return
-    dialog.replace(() => <DialogSetup />)
-  })
+  createEffect(
+    () => ({
+      ready: kv.ready,
+      resume: kv.get("setup_resume_v1", false),
+      dialogOpen: dialog.stack.length > 0,
+    }),
+    ({ ready, resume, dialogOpen }) => {
+      if (!ready || !resume || dialogOpen) return
+      kv.set("setup_resume_v1", false)
+      if (args.prompt || args.sessionID || args.continue || args.fork) return
+      dialog.replace(() => <DialogSetup />)
+    },
+  )
 
   const connected = useConnected()
   command.register(() =>
@@ -1512,23 +1554,24 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         </Show>
         <box width={navigation().contentWidth} height="100%" flexShrink={0}>
           <ContentDimensionsProvider value={contentDimensions}>
-            <Switch>
-              <Match when={route.data.type === "home"}>
-                <Home />
-              </Match>
-              <Match when={route.data.type === "session"}>
-                <Show
-                  when={sessionRoute()}
-                  fallback={
-                    <box paddingLeft={2} paddingRight={2} paddingTop={1}>
-                      <text fg={theme.textMuted}>{t("common.loading")}</text>
-                    </box>
-                  }
-                >
-                  {(SessionRoute) => <Dynamic component={SessionRoute()} />}
-                </Show>
-              </Match>
-            </Switch>
+            <Show when={route.data.type === "home"}>
+              <Home />
+            </Show>
+            <Show when={route.data.type === "session"}>
+              <Show
+                when={sessionRoute()}
+                fallback={
+                  <box paddingLeft={2} paddingRight={2} paddingTop={1}>
+                    <text fg={theme.textMuted}>{t("common.loading")}</text>
+                  </box>
+                }
+              >
+                {(SessionRoute) => {
+                  const Component = dynamicComponent(SessionRoute)
+                  return <Component />
+                }}
+              </Show>
+            </Show>
           </ContentDimensionsProvider>
         </box>
       </box>
@@ -1566,9 +1609,12 @@ function ErrorComponent(props: {
   const term = useTerminalDimensions()
   const renderer = useRenderer()
 
-  createEffect(() => {
-    DiagnosticLog.recordProcess("tui.errorBoundary", { error: props.error })
-  })
+  createEffect(
+    () => props.error,
+    (error) => {
+      DiagnosticLog.recordProcess("tui.errorBoundary", { error })
+    },
+  )
 
   let exiting = false
   const handleExit = async () => {

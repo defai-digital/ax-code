@@ -137,8 +137,8 @@ const BASE_KV = {
 await writeKV(BASE_KV)
 
 const { testRender } = await import("ax-tui/solid")
-const { createStore } = await import("solid-js/store")
-const { onMount, createSignal, Show } = await import("solid-js")
+const { createStore } = await import("solid-js")
+const { onSettled, createSignal, Show } = await import("solid-js")
 const { KVProvider, useKV } = await import("../src/cli/tui/context/kv")
 const { ToastProvider, useToast } = await import("../src/cli/tui/ui/toast")
 const { RouteProvider, useRoute } = await import("../src/cli/tui/context/route")
@@ -171,7 +171,7 @@ const { Home } = await import("../src/cli/tui/routes/home")
 const { appCommands } = await import("../src/cli/tui/app-commands")
 const { createTuiDialogLoaders } = await import("../src/cli/tui/tui-dialogs")
 
-import type { JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
 import type { CapturedFrame, RGBA, ScrollBoxRenderable } from "ax-tui"
 import type { TestRendererSetup } from "ax-tui/testing"
 import type { SyncStoreState } from "../src/cli/tui/context/sync-state"
@@ -587,13 +587,13 @@ function CommandPalette() {
       terminalWidth: () => 120,
     }),
   )
-  onMount(() => command.show())
+  onSettled(() => command.show())
   return null
 }
 
 function ModelPicker() {
   const dialog = useDialog()
-  onMount(() => dialog.replace(() => <DialogModel />))
+  onSettled(() => dialog.replace(() => <DialogModel />))
   return null
 }
 
@@ -623,7 +623,7 @@ function Transcript(props: { width: number; permission?: boolean }) {
   const messages = () => sync.data.message[SESSION_ID] ?? []
   const lastAssistant = () => messages().findLast((m: { role: string }) => m.role === "assistant")
   return (
-    <SessionRouteContext.Provider value={sessionContext(props.width - 4, sync)}>
+    <SessionRouteContext value={sessionContext(props.width - 4, sync)}>
       <box
         flexGrow={1}
         paddingTop={1}
@@ -668,7 +668,7 @@ function Transcript(props: { width: number; permission?: boolean }) {
         </scrollbox>
         {props.permission ? <PermissionPrompt request={sync.data.permission[SESSION_ID][0]} /> : null}
       </box>
-    </SessionRouteContext.Provider>
+    </SessionRouteContext>
   )
 }
 
@@ -908,7 +908,7 @@ const SCENES: Scene[] = [
     mode: "dark",
     sync: permissionFixture,
     body: (scene) => <Transcript width={scene.width} permission />,
-    expect: ["Clean and rebuild the package", "rm -rf dist"],
+    expect: ["Clean and rebuild the package", "rm -rf dist", "340 tok"],
   },
   {
     name: "history-notice-truncated-dark-80x24",

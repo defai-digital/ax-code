@@ -1,3 +1,4 @@
+import { storePath } from "@solidjs/signals"
 // Real split-footer frontend check. Sync is stubbed; Prompt, providers, surfaces and renderer are real.
 import fsp from "node:fs/promises"
 import os from "node:os"
@@ -71,7 +72,7 @@ registerHooks({
 })
 
 const { testRender } = await import("ax-tui/solid")
-const { createStore } = await import("solid-js/store")
+const { createStore, flush } = await import("solid-js")
 const { Config } = await import("../src/config/config")
 const { InlineRoot } = await import("../src/cli/tui/inline")
 const { createTuiRenderOptionsFromProfile, resolveTuiRenderProfile } = await import("../src/cli/tui/renderer")
@@ -189,6 +190,7 @@ const setup = await testRender(
 let committed = ""
 async function poll() {
   await new Promise((resolve) => setTimeout(resolve, 20))
+  flush()
   await setup.flush()
   await setup.renderOnce()
   committed += setup.externalOutput.takeText()
@@ -283,31 +285,38 @@ try {
   )
   await until(() => committed.includes("full-screen"), "Unsupported dialog hint missing")
   assert(!unsupportedMounted && unavailableClosed, "Unsupported dialog bypassed admission policy")
-  setStore("message", sid, [user])
-  setStore("part", user.id, [
-    { id: "prt_user", sessionID: sid, messageID: user.id, type: "text", text: "Explain inline mode" },
-  ])
-  setStore("session_status", sid, { type: "busy" })
+  setStore(storePath("message", sid, [user]))
+  setStore(
+    storePath("part", user.id, [
+      { id: "prt_user", sessionID: sid, messageID: user.id, type: "text", text: "Explain inline mode" },
+    ]),
+  )
+  setStore(storePath("session_status", sid, { type: "busy" }))
   await until(() => committed.includes("You: Explain inline mode"), "User message was not committed")
-  setStore("message", sid, [user, answer])
-  setStore("part", answer.id, [part("**Stable paragraph.**\n\n```ts\nconst answer = 42\n")])
+  setStore(storePath("message", sid, [user, answer]))
+  setStore(storePath("part", answer.id, [part("**Stable paragraph.**\n\n```ts\nconst answer = 42\n")]))
   await until(
     () => committed.includes("Stable paragraph.") && setup.captureCharFrame().includes("const answer"),
     "Streaming preview missing",
   )
   assert(!committed.includes("const answer"), "Open code fence leaked into scrollback")
   const full = "**Stable paragraph.**\n\n```ts\nconst answer = 42\n```\n\nFinal paragraph."
-  setStore("part", answer.id, [part(full, true), tool("prt_tool1", "First tool"), tool("prt_tool2", "Second tool")])
-  setStore("message", sid, [user, { ...answer, time: { created: 2, completed: 5 } } as Message])
-  setStore("session_status", sid, { type: "idle" })
+  setStore(
+    storePath("part", answer.id, [part(full, true), tool("prt_tool1", "First tool"), tool("prt_tool2", "Second tool")]),
+  )
+  setStore(storePath("message", sid, [user, { ...answer, time: { created: 2, completed: 5 } } as Message]))
+  setStore(storePath("session_status", sid, { type: "idle" }))
   await until(() => committed.includes("Tokens:"), "Turn did not finish")
   // Real permission/question components own focus, submit once, and remove locally.
   await setup.mockInput.typeText("Saved draft")
+  await until(() => setup.captureCharFrame().includes("Saved draft"), "Draft was not editable before permission")
   for (const [id, permission, deny] of [
     ["per_allow", "bash", false],
     ["per_deny", "edit", true],
   ] as const) {
-    setStore("permission", sid, [{ id, sessionID: sid, permission, patterns: ["demo"], always: [], metadata: {} }])
+    setStore(
+      storePath("permission", sid, [{ id, sessionID: sid, permission, patterns: ["demo"], always: [], metadata: {} }]),
+    )
     await until(() => setup.captureCharFrame().includes("Permission"), "Permission footer missing")
     if (!deny) {
       setup.mockInput.pressKey("ARROW_RIGHT")
@@ -324,31 +333,46 @@ try {
     else setup.mockInput.pressEnter()
     await until(() => committed.includes(deny ? "Denied edit" : "Allowed bash once"), "Decision record missing")
     assert.equal(store.permission[sid]?.length ?? 0, 0)
+    await until(
+      () => setup.captureCharFrame().includes("Saved draft"),
+      `Permission ${id} changed the saved draft\n${setup.captureCharFrame()}`,
+    )
   }
-  setStore("question", sid, [
-    {
-      id: "que_check",
-      sessionID: sid,
-      questions: [
-        {
-          header: "Pick",
-          question: "Choose safely",
-          options: [{ label: "Yes", description: "Continue" }],
-          custom: false,
-        },
-      ],
-    },
-  ])
+  setStore(
+    storePath("question", sid, [
+      {
+        id: "que_check",
+        sessionID: sid,
+        questions: [
+          {
+            header: "Pick",
+            question: "Choose safely",
+            options: [{ label: "Yes", description: "Continue" }],
+            custom: false,
+          },
+        ],
+      },
+    ]),
+  )
   await until(() => setup.captureCharFrame().includes("Choose safely"), "Question footer missing")
   setup.mockInput.pressKey("RETURN")
   await until(() => committed.includes("Answered question"), "Question record missing")
-  assert(setup.captureCharFrame().includes("Saved draft"), "Modal input changed the saved draft")
+  assert(
+    setup.captureCharFrame().includes("Saved draft"),
+    `Modal input changed the saved draft\n${setup.captureCharFrame()}`,
+  )
   assert(!setup.captureCharFrame().includes("Saved draftx"), "Permission leaked input to Prompt")
   // Clear the saved draft before checking multi-line growth.
   setup.mockInput.pressKey("c", { ctrl: true })
   // Replayed store snapshots must not replay already-committed blocks.
   for (let i = 0; i < 3; i++) {
-    setStore("part", answer.id, [part(full, true), tool("prt_tool1", "First tool"), tool("prt_tool2", "Second tool")])
+    setStore(
+      storePath("part", answer.id, [
+        part(full, true),
+        tool("prt_tool1", "First tool"),
+        tool("prt_tool2", "Second tool"),
+      ]),
+    )
     await poll()
   }
   const expected = [

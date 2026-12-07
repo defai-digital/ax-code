@@ -69,7 +69,7 @@ describe("bug report lifecycle visibility guards", () => {
   test("keeps session status timers bound to the current route session", async () => {
     const sessionRoute = await source("cli/tui/routes/session/index.tsx")
 
-    expect(sessionRoute).toContain("createEffect(() => {")
+    expect(sessionRoute).toContain("createEffect(")
     expect(sessionRoute).toContain("const sessionID = route.sessionID")
     expect(sessionRoute).toContain("sync.data.session_status?.[sessionID]")
   })

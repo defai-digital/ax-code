@@ -1,9 +1,11 @@
 import { footerDialogPolicy } from "../inline/footer-dialogs"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "ax-tui/solid"
-import { batch, createContext, onCleanup, Show, useContext, type JSX, type ParentProps } from "solid-js"
+import { storePath } from "@solidjs/signals"
+import type { JSX } from "ax-tui/solid"
+import { createContext, onCleanup, Show, useContext, type ParentProps } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { MouseButton, Renderable, RGBA, type MouseEvent } from "ax-tui"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import { useToast } from "./toast"
 import { RoundedBorder } from "./primitives/card"
 import { scheduleMicrotaskTask } from "@tui/util/microtask"
@@ -130,7 +132,7 @@ function init(onUnavailable?: () => void) {
         evt.stopPropagation()
         return
       }
-      setStore("stack", store.stack.slice(0, -1))
+      setStore(storePath("stack", store.stack.slice(0, -1)))
       current.onClose?.()
       evt.preventDefault()
       evt.stopPropagation()
@@ -185,10 +187,10 @@ function init(onUnavailable?: () => void) {
       for (const item of store.stack) {
         closeItem(item)
       }
-      batch(() => {
-        setStore("size", "medium")
-        setStore("stack", [])
-      })
+      ;(() => {
+        setStore(storePath("size", "medium"))
+        setStore(storePath("stack", []))
+      })()
       refocus()
     },
     replace(input: any, onClose?: () => void, footerKind?: string) {
@@ -205,13 +207,15 @@ function init(onUnavailable?: () => void) {
       for (const item of store.stack) {
         closeItem(item)
       }
-      setStore("size", "medium")
-      setStore("stack", [
-        {
-          element: input,
-          onClose,
-        },
-      ])
+      setStore(storePath("size", "medium"))
+      setStore(
+        storePath("stack", [
+          {
+            element: input,
+            onClose,
+          },
+        ]),
+      )
     },
     get stack() {
       return store.stack
@@ -220,7 +224,7 @@ function init(onUnavailable?: () => void) {
       return store.size
     },
     setSize(size: "medium" | "large") {
-      setStore("size", size)
+      setStore(storePath("size", size))
     },
     contextMenu,
   }
@@ -228,14 +232,14 @@ function init(onUnavailable?: () => void) {
 
 export type DialogContext = ReturnType<typeof init>
 
-const ctx = createContext<DialogContext>()
+const DialogSolidContext = createContext<DialogContext>()
 
 export function DialogProvider(props: ParentProps<{ onUnavailable?: () => void }>) {
   const value = init(props.onUnavailable)
   return (
-    <ctx.Provider value={value}>
+    <DialogSolidContext value={value}>
       <ContextMenuProvider value={value.contextMenu}>{props.children}</ContextMenuProvider>
-    </ctx.Provider>
+    </DialogSolidContext>
   )
 }
 
@@ -272,7 +276,7 @@ export function DialogStack() {
 }
 
 export function useDialog() {
-  const value = useContext(ctx)
+  const value = useContext(DialogSolidContext)
   if (!value) {
     throw new Error("useDialog must be used within a DialogProvider")
   }

@@ -12,10 +12,7 @@ const mocked = vi.hoisted(() => ({
   statuses: {} as Record<string, { type: string }>,
 }))
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 
 vi.mock("@tui/context/sync", () => ({
   useSync: () => ({

@@ -88,6 +88,9 @@ export default defineConfig({
       // to the node-sqlite backend explicitly.
       "#db": path.join(dir, "src/storage/db.node.ts"),
       bun: path.join(dir, "test/support/bun-shell.ts"),
+      // Terminal UI code needs Solid's client runtime; Node's default SSR
+      // entry makes store writes inert and cannot drive component lifecycles.
+      "solid-js": path.join(dir, "../ax-tui/solid/runtime.js"),
     },
   },
   test: {

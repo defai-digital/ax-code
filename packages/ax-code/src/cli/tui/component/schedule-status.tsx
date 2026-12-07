@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js"
 import type { RGBA } from "ax-tui"
 import { useSDK } from "@tui/context/sdk"
 import { useTheme } from "@tui/context/theme"
@@ -44,22 +44,24 @@ export function ScheduleStatus(props: {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void refresh()
     const event = sdk.event
     if (!event?.on) return
     const unsubscribers = SCHEDULED_TASK_EVENTS.map((type) => event.on(type, () => void refresh()))
-    onCleanup(() => {
+    return () => {
       for (const unsubscribe of unsubscribers) unsubscribe()
-    })
+    }
   })
 
   let wasConnected = sdk.sseConnected
-  createEffect(() => {
-    const connected = sdk.sseConnected
-    if (connected && !wasConnected) void refresh()
-    wasConnected = connected
-  })
+  createEffect(
+    () => sdk.sseConnected,
+    (connected) => {
+      if (connected && !wasConnected) void refresh()
+      wasConnected = connected
+    },
+  )
 
   const status = createMemo(() =>
     scheduleStatus({ tasks: tasks(), loadState: loadState(), connected: sdk.sseConnected }),

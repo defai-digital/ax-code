@@ -1,21 +1,24 @@
 import { isRenderable, RenderableEvents } from "ax-tui"
-import { createRoot, type JSX, type Owner } from "solid-js"
+import type { JSX } from "ax-tui/solid"
+import { createRoot, runWithOwner, type Owner } from "solid-js"
 
 export const DIALOG_SELECT_VIRTUAL_THRESHOLD = 100
 
 /** A native virtual row owns its Solid effects until the native row is retired. */
 export function solidVirtualRow(owner: Owner | null, render: () => JSX.Element) {
-  return createRoot((dispose) => {
-    try {
-      const row = render()
-      if (!isRenderable(row)) throw new Error("A dialog virtual row must render one native node")
-      row.once(RenderableEvents.DESTROYED, dispose)
-      return row
-    } catch (error) {
-      dispose()
-      throw error
-    }
-  }, owner)
+  return runWithOwner(owner, () =>
+    createRoot((dispose) => {
+      try {
+        const row = render()
+        if (!isRenderable(row)) throw new Error("A dialog virtual row must render one native node")
+        row.once(RenderableEvents.DESTROYED, dispose)
+        return row
+      } catch (error) {
+        dispose()
+        throw error
+      }
+    }),
+  )
 }
 
 /** Object identity is bounded by GC; primitive keys survive reactive option copies. */

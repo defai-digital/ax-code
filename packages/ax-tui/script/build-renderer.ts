@@ -38,7 +38,7 @@ function solidTransform(node: boolean): Plugin {
         loader: "js",
       }))
       if (node) {
-        builder.onResolve({ filter: /^solid-js(?:\/store)?$/ }, ({ path: specifier }) => ({
+        builder.onResolve({ filter: /^solid-js$/ }, ({ path: specifier }) => ({
           path: resolveNodeSolidRuntimeImport(specifier)!,
           external: true,
         }))
@@ -116,7 +116,7 @@ for (const runtime of ["node", "bun"] as const) {
     plugins: [solidTransform(runtime === "node")],
   })
 }
-for (const entry of ["components", "jsx-runtime", "jsx-dev-runtime"]) {
+for (const entry of ["components", "runtime", "jsx-runtime", "jsx-dev-runtime"]) {
   await build({ ...common, entryPoints: [`solid/source/${entry}.ts`], outfile: path.join(output, `solid/${entry}.js`) })
 }
 

@@ -1,25 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createRoot } from "solid-js"
+import { createRoot, createStore, flush } from "solid-js"
 import { PromptStashProvider, type usePromptStash } from "../../../src/cli/tui/component/prompt/stash"
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
-vi.mock("solid-js/store", async () => {
-  const { createRequire } = await import("node:module")
-  const require = createRequire(import.meta.url)
-  require("solid-js/dist/solid.cjs")
-  const runtimePath = require.resolve("solid-js")
-  const previous = require.cache[runtimePath]
-  require.cache[runtimePath] = require.cache[require.resolve("solid-js/dist/solid.cjs")]
-  try {
-    return require("solid-js/store/dist/store.cjs") as typeof import("solid-js/store")
-  } finally {
-    if (previous) require.cache[runtimePath] = previous
-    else delete require.cache[runtimePath]
-  }
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 vi.mock("../../../src/cli/tui/context/helper", () => ({
   createSimpleContext: (input: { init: () => unknown }) => ({ provider: input.init }),
 }))
@@ -122,7 +105,9 @@ afterEach(async () => {
 function setup() {
   return createRoot((dispose) => {
     disposals.push(dispose)
-    return PromptStashProvider({}) as unknown as ReturnType<typeof usePromptStash>
+    const result = PromptStashProvider({}) as unknown as ReturnType<typeof usePromptStash>
+    flush()
+    return result
   })
 }
 
@@ -139,6 +124,18 @@ async function flushReversed() {
 }
 
 describe("prompt stash write ordering", () => {
+  test("persists attachment parts supplied by the live composer store", async () => {
+    const stash = setup()
+    const part = { type: "text" as const, text: "attachment" }
+    const [composer] = createStore({ input: "draft", parts: [part] })
+
+    stash.push({ input: composer.input, parts: composer.parts })
+    await flushReversed()
+
+    expect(stash.list()[0]?.parts).toEqual([part])
+    expect(JSON.parse(fs.file)).toMatchObject({ input: "draft", parts: [part] })
+  })
+
   test("a pop rewrite cannot land before an earlier push append", async () => {
     const stash = setup()
     stash.push({ input: "prompt", parts: [] })

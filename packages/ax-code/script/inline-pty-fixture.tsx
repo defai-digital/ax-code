@@ -1,3 +1,4 @@
+import { storePath } from "@solidjs/signals"
 // Real split-footer frontend check. Sync is stubbed; Prompt, providers, surfaces and renderer are real.
 import fsp from "node:fs/promises"
 import os from "node:os"
@@ -72,7 +73,7 @@ registerHooks({
 })
 
 const { render } = await import("ax-tui/solid")
-const { createStore } = await import("solid-js/store")
+const { createStore, flush } = await import("solid-js")
 const { Config } = await import("../src/config/config")
 const { InlineRoot } = await import("../src/cli/tui/inline")
 const { createTuiRenderOptionsFromProfile, resolveTuiRenderProfile } = await import("../src/cli/tui/renderer")
@@ -156,6 +157,22 @@ const offlineFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     submittedPrompt = body.parts.some(
       (part) => part.type === "text" && part.text === "PTY user \u4e2d\u6587 \ud83d\ude80",
     )
+    return Response.json({ id: "task_pty", status: "waiting_for_idle" }, { status: 202 })
+  }
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET")
+  if (url.pathname === "/session" && method === "GET") {
+    return new Response(
+      JSON.stringify([
+        { id: sid, title: "Inline check", directory: "/workspace/demo", time: { created: 1, updated: 1 } },
+      ]),
+      { headers: { "content-type": "application/json" } },
+    )
+  }
+  if (url.pathname === `/session/${sid}` || (url.pathname === "/session" && method === "POST")) {
+    return new Response(
+      JSON.stringify({ id: sid, title: "Inline check", directory: "/workspace/demo", time: { created: 1, updated: 1 } }),
+      { headers: { "content-type": "application/json" } },
+    )
   }
   const payload = url.pathname === "/permission/auto-accept" ? { enabled: false, managedDisabled: false } : []
   return new Response(JSON.stringify(payload), { headers: { "content-type": "application/json" } })
@@ -203,7 +220,9 @@ if (fullScreen) {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 async function waitFor(test: () => boolean) {
   const deadline = Date.now() + 10000
-  while (!test()) {
+  while (true) {
+    flush()
+    if (test()) return
     assert(Date.now() < deadline, "PTY input did not complete request")
     await delay(20)
   }
@@ -234,25 +253,30 @@ const answer = {
   tokens: { input: 1, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
   cost: 0,
 } as Message
-setStore("message", sid, [user, answer])
-setStore("part", user.id, [
-  { id: "p_user", sessionID: sid, messageID: user.id, type: "text", text: "PTY user \u4e2d\u6587 \ud83d\ude80" },
-])
-setStore("session_status", sid, { type: "busy" })
+setStore(storePath("message", sid, [user, answer]))
+setStore(
+  storePath("part", user.id, [
+    { id: "p_user", sessionID: sid, messageID: user.id, type: "text", text: "PTY user \u4e2d\u6587 \ud83d\ude80" },
+  ]),
+)
+setStore(storePath("session_status", sid, { type: "busy" }))
 mark("stream")
 let text = ""
 for (let token = 0; token < 20; token++) {
   text += `Stream-${token} \u4e2d\u6587 \ud83d\ude80\n\n`
-  setStore("part", answer.id, [
-    {
-      id: "p_text",
-      sessionID: sid,
-      messageID: answer.id,
-      type: "text",
-      text: text + "```ts\nconst pty_code = 42\n",
-      time: { start: 2 },
-    },
-  ])
+  setStore(
+    storePath("part", answer.id, [
+      {
+        id: "p_text",
+        sessionID: sid,
+        messageID: answer.id,
+        type: "text",
+        text: text + "```ts\nconst pty_code = 42\n",
+        time: { start: 2 },
+      },
+    ]),
+  )
+  flush()
   await delay(70)
 }
 const tool = (id: string, title: string): Part => ({
@@ -264,29 +288,37 @@ const tool = (id: string, title: string): Part => ({
   callID: id,
   state: { status: "completed", title, input: {}, output: "ok", metadata: {}, time: { start: 3, end: 4 } },
 })
-setStore("part", answer.id, [
-  {
-    id: "p_text",
-    sessionID: sid,
-    messageID: answer.id,
-    type: "text",
-    text: text + "```ts\nconst pty_code = 42\n```\n\nPTY final",
-    time: { start: 2, end: 3 },
-  },
-  tool("p_tool1", "PTY tool one"),
-  tool("p_tool2", "PTY tool two"),
-])
+setStore(
+  storePath("part", answer.id, [
+    {
+      id: "p_text",
+      sessionID: sid,
+      messageID: answer.id,
+      type: "text",
+      text: text + "```ts\nconst pty_code = 42\n```\n\nPTY final",
+      time: { start: 2, end: 3 },
+    },
+    tool("p_tool1", "PTY tool one"),
+    tool("p_tool2", "PTY tool two"),
+  ]),
+)
+flush()
 await delay(150)
 mark("stream-end")
 for (const [id, permission, stage] of [
   ["pty_allow", "bash", "allow"],
   ["pty_deny", "edit", "deny"],
 ] as const) {
-  setStore("permission", sid, [{ id, sessionID: sid, permission, patterns: ["demo"], always: [], metadata: {} }])
+  setStore(
+    storePath("permission", sid, [{ id, sessionID: sid, permission, patterns: ["demo"], always: [], metadata: {} }]),
+  )
   await delay(120)
+  flush()
   mark(stage)
   await waitFor(() => !store.permission[sid]?.length)
 }
+setStore(storePath("session_status", sid, { type: "idle" }))
+flush()
 mark("exit")
 // Exercise the editor's Ctrl+C confirmation path with the real terminal parser.
 await delay(10000)

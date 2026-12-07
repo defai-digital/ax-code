@@ -1,6 +1,6 @@
 import type { ScrollBoxRenderable } from "ax-tui"
 import { useTerminalDimensions } from "ax-tui/solid"
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { renderableChildren, isRenderableAlive } from "@tui/util/renderable-safety"
 import { scheduleTuiInterval } from "@tui/util/timer"
@@ -42,9 +42,9 @@ export function TimelineRail(props: {
         : { ...next, atBottom },
     )
   }
-  onMount(() => {
+  onSettled(() => {
     update()
-    onCleanup(scheduleTuiInterval(update, { name: "session-timeline-rail", delayMs: 200, unref: true }))
+    return scheduleTuiInterval(update, { name: "session-timeline-rail", delayMs: 200, unref: true })
   })
   const ticks = createMemo(() => timelineWindow(props.turns.length, height(), position().active, position().atBottom))
   function jump(index: number) {

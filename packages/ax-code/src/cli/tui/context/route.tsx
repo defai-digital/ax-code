@@ -1,4 +1,4 @@
-import { createStore, reconcile } from "solid-js/store"
+import { createStore, flush, reconcile } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { pickFirstEnvValue } from "../util/env"
 import { parseInitialRoutePayload, type Route } from "./route-util"
@@ -25,6 +25,7 @@ export const { use: useRoute, provider: RouteProvider } = createSimpleContext({
         // setStore(route) keeps keys absent from the new route (e.g. a stale
         // initialPrompt from a fork), leaking them into every later navigation.
         setStore(reconcile(route))
+        flush()
       },
     }
   },

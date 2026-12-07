@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js"
+import type { JSX } from "ax-tui/solid"
 import { Log } from "@/util/log"
 import { DialogAlert } from "./ui/dialog-alert"
 import type { DialogContext } from "@tui/ui/dialog"

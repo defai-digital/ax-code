@@ -1,4 +1,5 @@
 import stripAnsi from "strip-ansi"
+import { flush } from "solid-js"
 import {
   captureCommandContext,
   getCommandRegistry,
@@ -84,7 +85,10 @@ export function createCommandExecutor(input: {
                   return (...args: unknown[]) => {
                     if (current()) {
                       const result = Reflect.apply(value, target, args)
-                      if (key === "replace" || key === "clear") ownedDialog = target.stack.at(-1)
+                      if (key === "replace" || key === "clear") {
+                        flush()
+                        ownedDialog = target.stack.at(-1)
+                      }
                       return result
                     }
                     if (

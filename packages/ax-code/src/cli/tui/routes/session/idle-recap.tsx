@@ -75,10 +75,7 @@ export function IdleRecap(props: { sessionID: string }) {
     },
     notify: (message) => toast.show({ message, variant: "info", duration: 5_000 }),
   })
-  createEffect(() => {
-    snapshot()
-    controller.update()
-  })
+  createEffect(snapshot, () => controller.update())
   onCleanup(() => controller.dispose())
 
   command.register(() => [

@@ -158,6 +158,20 @@ describe("tui kv store initial-load race", () => {
     }
   })
 
+  test("signal defaults survive an initial load that omits the key", async () => {
+    const { kv, dispose } = makeKV()
+    try {
+      const [visible] = kv.signal("assistant_stats_visibility", true)
+      expect(visible()).toBe(true)
+      resolveLoad({ status: "found", value: { theme: "tokyonight" } })
+      await flush()
+      expect(kv.ready).toBe(true)
+      expect(visible()).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
+
   test("post-load set() persists a full snapshot", async () => {
     const { kv, dispose } = makeKV()
     try {

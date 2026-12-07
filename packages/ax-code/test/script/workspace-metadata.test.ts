@@ -65,8 +65,8 @@ describe("script.workspace-metadata", () => {
     const requireApp = createRequire(path.resolve(import.meta.dirname, "../../package.json"))
     const requireTui = createRequire(requireApp.resolve("ax-tui/solid"))
     // Separate copies lose reactive ownership when dialogs cross the renderer boundary.
-    const appRuntime = await realpath(requireApp.resolve("solid-js/dist/solid.js"))
-    const tuiRuntime = await realpath(requireTui.resolve("solid-js/dist/solid.js"))
+    const appRuntime = await realpath(path.join(path.dirname(requireApp.resolve("solid-js/package.json")), "dist/solid.js"))
+    const tuiRuntime = await realpath(path.join(path.dirname(requireTui.resolve("solid-js/package.json")), "dist/solid.js"))
     expect(appRuntime).toBe(tuiRuntime)
   })
 

@@ -1,5 +1,5 @@
 import { createSessionPromptDrafts } from "../component/prompt/session-drafts"
-import { createSignal } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { createSimpleContext } from "./helper"
 import type { PromptRef } from "../component/prompt"
 
@@ -15,6 +15,7 @@ export function createPromptRefState() {
     },
     set(ref: PromptRef | undefined) {
       setCurrent(() => ref)
+      flush()
     },
   }
 }

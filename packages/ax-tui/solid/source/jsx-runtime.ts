@@ -18,7 +18,7 @@ import type {
   TextareaProps,
   TextProps,
 } from "./src/types/elements.js"
-import type { JSX as SolidJSX } from "solid-js"
+import type { Element as SolidElement } from "solid-js"
 
 type SolidComponent = (props: Record<string, unknown>) => JSX.Element
 
@@ -76,7 +76,7 @@ export function Fragment(props: { children?: JSX.Element }): JSX.Element {
 }
 
 export namespace JSX {
-  export type Element = SolidJSX.Element
+  export type Element = SolidElement
 
   export interface IntrinsicElements extends ExtendedIntrinsicElements<AxTuiComponents> {
     box: BoxProps

@@ -1,4 +1,4 @@
-import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, onCleanup, useContext } from "solid-js"
 import { useOverlay, useRenderer, useTerminalDimensions } from "ax-tui/solid"
 import {
   BoxRenderable,
@@ -60,12 +60,12 @@ export function createContextMenu() {
 
 export type ContextMenu = ReturnType<typeof createContextMenu>
 
-const ctx = createContext<ContextMenu>()
+const ContextMenuContext = createContext<ContextMenu>()
 
-export const ContextMenuProvider = ctx.Provider
+export const ContextMenuProvider = ContextMenuContext
 
 export function useContextMenu() {
-  const value = useContext(ctx)
+  const value = useContext(ContextMenuContext)
   if (!value) {
     throw new Error("useContextMenu must be used within a ContextMenuProvider")
   }
@@ -153,22 +153,18 @@ export function ContextMenuOverlay(props: { menu: ContextMenu }) {
   // identity also covers reopening the menu on the same row: the armed
   // confirm copy and any hover highlight must never survive across menus.
   createEffect(
-    on(
-      () => props.menu.current,
-      () => {
-        setTaskDeleteArmed(false)
-        setHover(undefined)
-      },
-    ),
+    () => props.menu.current,
+    () => {
+      setTaskDeleteArmed(false)
+      setHover(undefined)
+    },
   )
 
   // A resize invalidates the cell coordinates the menu was opened at.
   createEffect(
-    on(
-      () => [dimensions().width, dimensions().height],
-      () => props.menu.close(),
-      { defer: true },
-    ),
+    () => [dimensions().width, dimensions().height],
+    () => props.menu.close(),
+    { defer: true },
   )
 
   function copy() {
@@ -288,8 +284,7 @@ export function ContextMenuOverlay(props: { menu: ContextMenu }) {
     return { content, rows: next }
   }
 
-  createEffect(() => {
-    const current = view()
+  createEffect(view, (current) => {
     closeOverlay()
     if (!current) return
     const built = build(current)
@@ -304,26 +299,27 @@ export function ContextMenuOverlay(props: { menu: ContextMenu }) {
     })
   })
 
-  createEffect(() => {
-    const current = view()
-    const hovered = hover()
-    if (!current) return
-    if (current.kind === "scheduled-task") {
+  createEffect(
+    () => ({ current: view(), hovered: hover() }),
+    ({ current, hovered }) => {
+      if (!current) return
+      if (current.kind === "scheduled-task") {
+        for (const item of current.items) {
+          const row = rows.get(item.id)
+          if (!row || row.isDestroyed) continue
+          row.fg = item.danger ? theme.error : theme.text
+          row.bg = hovered === item.id ? theme.backgroundElement : undefined
+        }
+        return
+      }
       for (const item of current.items) {
         const row = rows.get(item.id)
         if (!row || row.isDestroyed) continue
-        row.fg = item.danger ? theme.error : theme.text
-        row.bg = hovered === item.id ? theme.backgroundElement : undefined
+        row.fg = !item.enabled ? theme.border : hovered === item.id ? theme.text : theme.textMuted
+        row.bg = item.enabled && hovered === item.id ? theme.backgroundElement : undefined
       }
-      return
-    }
-    for (const item of current.items) {
-      const row = rows.get(item.id)
-      if (!row || row.isDestroyed) continue
-      row.fg = !item.enabled ? theme.border : hovered === item.id ? theme.text : theme.textMuted
-      row.bg = item.enabled && hovered === item.id ? theme.backgroundElement : undefined
-    }
-  })
+    },
+  )
 
   return null
 }

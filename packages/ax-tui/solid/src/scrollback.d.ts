@@ -1,5 +1,5 @@
 import { type CliRenderer, type ScrollbackRenderContext, type ScrollbackWriter } from "@defai-digital/ax-tui";
-import { type JSX } from "solid-js";
+import type { JSX } from "../jsx-runtime.js";
 export interface SolidScrollbackWriterOptions {
     width?: number;
     height?: number;

@@ -1,4 +1,4 @@
-import { onMount } from "solid-js"
+import { onSettled } from "solid-js"
 import { useLanguage } from "@tui/context/language"
 import { useKV } from "@tui/context/kv"
 import { useDialog } from "@tui/ui/dialog"
@@ -9,7 +9,7 @@ export function DialogNavigationOptions(props: { onCommand: (value: string) => v
   const { t } = useLanguage()
   const kv = useKV()
   const dialog = useDialog()
-  onMount(() => dialog.setSize("medium"))
+  onSettled(() => dialog.setSize("medium"))
   return (
     <DialogSelect
       title={t("navigation.options")}

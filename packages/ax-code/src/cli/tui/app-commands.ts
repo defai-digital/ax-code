@@ -13,6 +13,7 @@ import { directoryRequestHeaders } from "@tui/util/request-headers"
 import { clearTuiTerminalTitle } from "./renderer"
 import { resolveDesktopHandoff } from "./navigation/desktop-handoff"
 import { parseIsolationState } from "./context/sync-runtime-store"
+import type { SyncStoreState } from "./context/sync-state"
 import { nextRunMode, runModeLabel, type RunMode } from "./component/prompt/run-mode-view-model"
 import { DIGITAL_CODE_ON_START_DEFAULT } from "./component/digital-code-view-model"
 import { workModeCycleToast } from "./component/work-mode-availability"
@@ -1074,8 +1075,10 @@ export function appCommands(input: AppCommandsInput): CommandOption[] {
             if (!effective) {
               throw new Error("Sandbox setting was saved but the server returned an unexpected isolation state")
             }
-            sync.set("isolation", "mode", effective.mode)
-            sync.set("isolation", "network", effective.network)
+            sync.set((draft: Pick<SyncStoreState, "isolation">) => {
+              draft.isolation.mode = effective.mode
+              draft.isolation.network = effective.network
+            })
             if (effective.mode !== next) {
               toast.show({
                 message:

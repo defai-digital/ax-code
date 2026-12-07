@@ -1,4 +1,4 @@
-import { produce, type SetStoreFunction } from "solid-js/store"
+import { type StoreSetter } from "solid-js"
 import { createSessionSyncController } from "./sync-session-coordinator"
 import { fetchSessionSyncSnapshot, type SessionSyncFetchResult } from "./sync-session-fetch"
 import {
@@ -42,7 +42,7 @@ export function createStoreBackedSessionSyncController<
 >(input: {
   timeoutMs: number
   withTimeout: <T>(label: string, promise: Promise<T>, timeoutMs: number) => Promise<T>
-  setStore: SetStoreFunction<TStore>
+  setStore: StoreSetter<TStore>
   fetchSession: (sessionID: string) => Promise<SessionSyncFetchResult<TSession>>
   fetchMessages: (sessionID: string) => Promise<SessionSyncFetchResult<Array<SyncedMessageParts<TMessage, TPart>>>>
   fetchTodo: (sessionID: string) => Promise<SessionSyncFetchResult<TTodo[]>>
@@ -51,7 +51,7 @@ export function createStoreBackedSessionSyncController<
   fetchGoal?: (sessionID: string) => Promise<SessionSyncFetchResult<TGoal | null>>
   onMissingSnapshot?: (sessionID: string) => void
 }) {
-  const setStore = input.setStore as unknown as SetStoreFunction<
+  const setStore = input.setStore as unknown as StoreSetter<
     SessionSyncStoreState<TSession, TTodo, TMessage, TPart, TDiff, TRisk, TGoal>
   >
 
@@ -73,19 +73,17 @@ export function createStoreBackedSessionSyncController<
       })
     },
     applySnapshot(sessionID, snapshot, mode = "full") {
-      setStore(
-        produce((draft) => {
-          if (mode === "enrichment") {
-            applySessionSyncEnrichment(draft, sessionID, {
-              diff: snapshot.diff,
-              risk: snapshot.risk,
-              goal: snapshot.goal,
-            })
-            return
-          }
-          applySessionSyncSnapshot(draft, sessionID, snapshot)
-        }),
-      )
+      setStore((draft) => {
+        if (mode === "enrichment") {
+          applySessionSyncEnrichment(draft, sessionID, {
+            diff: snapshot.diff,
+            risk: snapshot.risk,
+            goal: snapshot.goal,
+          })
+          return
+        }
+        applySessionSyncSnapshot(draft, sessionID, snapshot)
+      })
     },
     onMissingSnapshot: input.onMissingSnapshot,
   })

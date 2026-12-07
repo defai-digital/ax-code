@@ -1,5 +1,4 @@
 import path from "path"
-import { produce } from "solid-js/store"
 import { decodePasteBytes, type PasteEvent } from "ax-tui"
 import type { FilePart } from "@ax-code/sdk/v2"
 import { stringWidth } from "@/bun/node-compat"
@@ -69,23 +68,21 @@ export function createPromptPaste(host: PromptPasteHost) {
       typeId: host.promptPartTypeId(),
     })
 
-    host.setStore(
-      produce((draft: PromptPasteStore & { extmarkToPartIndex: Map<number, number> }) => {
-        const partIndex = draft.prompt.parts.length
-        draft.prompt.parts.push({
-          type: "text" as const,
-          text,
-          source: {
-            text: {
-              start: extmarkStart,
-              end: extmarkEnd,
-              value: virtualText,
-            },
+    host.setStore((draft: PromptPasteStore & { extmarkToPartIndex: Map<number, number> }) => {
+      const partIndex = draft.prompt.parts.length
+      draft.prompt.parts.push({
+        type: "text" as const,
+        text,
+        source: {
+          text: {
+            start: extmarkStart,
+            end: extmarkEnd,
+            value: virtualText,
           },
-        })
-        draft.extmarkToPartIndex.set(extmarkId, partIndex)
-      }),
-    )
+        },
+      })
+      draft.extmarkToPartIndex.set(extmarkId, partIndex)
+    })
     host.requestInputLayoutRefresh({ autocomplete: false })
   }
 
@@ -124,13 +121,11 @@ export function createPromptPaste(host: PromptPasteHost) {
         },
       },
     }
-    host.setStore(
-      produce((draft: PromptPasteStore & { extmarkToPartIndex: Map<number, number> }) => {
-        const partIndex = draft.prompt.parts.length
-        draft.prompt.parts.push(part)
-        draft.extmarkToPartIndex.set(extmarkId, partIndex)
-      }),
-    )
+    host.setStore((draft: PromptPasteStore & { extmarkToPartIndex: Map<number, number> }) => {
+      const partIndex = draft.prompt.parts.length
+      draft.prompt.parts.push(part)
+      draft.extmarkToPartIndex.set(extmarkId, partIndex)
+    })
     host.requestInputLayoutRefresh({ autocomplete: false })
     return true
   }

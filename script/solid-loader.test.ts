@@ -10,7 +10,6 @@ test.each([true, false])("preloads the renderer before Bun compatibility with ES
   try {
     const core = path.join(root, "packages/ax-code")
     const renderer = path.join(core, "node_modules/ax-tui")
-    const solid = path.join(core, "node_modules/solid-js")
     const files: Record<string, string> = {
       "script/solid-loader.mjs": await readFile(new URL("./solid-loader.mjs", import.meta.url), "utf8"),
       "packages/ax-code/package.json": JSON.stringify({ type: "module" }),
@@ -22,12 +21,22 @@ test.each([true, false])("preloads the renderer before Bun compatibility with ES
       exports: {
         ".": esmOnly ? { import: "./index.js" } : { default: "./index.js" },
         "./solid": { import: "./solid.js", default: "./solid.js" },
+        "./solid/runtime": "./runtime.js",
       },
     })
     files[path.relative(root, path.join(renderer, "index.js"))] = "globalThis.rendererSawBun = Boolean(globalThis.Bun)"
     files[path.relative(root, path.join(renderer, "solid.js"))] = 'import "./index.js"'
-    for (const entry of ["dist/solid.js", "store/dist/store.js", "web/dist/web.js"])
-      files[path.relative(root, path.join(solid, entry))] = "export {}"
+    files[path.relative(root, path.join(renderer, "runtime.js"))] = "export const clientRuntime = {}"
+    files["packages/ax-code/driver.mjs"] = `
+import { clientRuntime as appRuntime } from "solid-js"
+import { clientRuntime as rendererRuntime } from "ax-tui/solid/runtime"
+await import("ax-tui")
+console.log(JSON.stringify({
+  rendererSawBun: globalThis.rendererSawBun,
+  compatInstalled: Boolean(globalThis.Bun),
+  sharedRuntime: appRuntime === rendererRuntime
+}))
+`
     for (const [name, content] of Object.entries(files)) {
       const target = path.join(root, name)
       await mkdir(path.dirname(target), { recursive: true })
@@ -40,14 +49,11 @@ test.each([true, false])("preloads the renderer before Bun compatibility with ES
       [
         "--import",
         pathToFileURL(path.join(root, "script/solid-loader.mjs")).href,
-        "--input-type=module",
-        "--eval",
-        "await import(process.argv[1]); console.log(JSON.stringify({ rendererSawBun: globalThis.rendererSawBun, compatInstalled: Boolean(globalThis.Bun) }))",
-        pathToFileURL(path.join(renderer, "index.js")).href,
+        path.join(core, "driver.mjs"),
       ],
       { env, encoding: "utf8", timeout: 15_000 },
     )
-    expect(JSON.parse(output)).toEqual({ rendererSawBun: false, compatInstalled: true })
+    expect(JSON.parse(output)).toEqual({ rendererSawBun: false, compatInstalled: true, sharedRuntime: true })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

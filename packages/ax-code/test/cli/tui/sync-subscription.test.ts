@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { createStore } from "solid-js/store"
+import { createStore } from "solid-js"
 import type { SyncEventStoreState } from "../../../src/cli/tui/context/sync-store-event"
 import { subscribeStoreBackedSyncEvents } from "../../../src/cli/tui/context/sync-subscription"
 

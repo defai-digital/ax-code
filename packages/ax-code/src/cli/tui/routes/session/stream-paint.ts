@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { createEffect, createSignal, flush, onCleanup } from "solid-js"
 import { scheduleTuiTimeout } from "../../util/timer"
 
 // Base paint interval while streaming (~25 Hz). Store deltas can arrive much
@@ -53,31 +53,35 @@ export function createStreamPaintThrottle(input: { text: () => string; final: ()
   let paintCancel: (() => void) | undefined
   let lastPaintAt = 0
   let disposed = false
-  createEffect(() => {
-    const next = input.text()
-    const decision = streamPaintDecision({
-      final: input.final(),
-      now: Date.now(),
-      lastPaintAt,
-      length: next.length,
-    })
-    paintCancel?.()
-    paintCancel = undefined
-    if (decision.action === "paint-now") {
-      lastPaintAt = Date.now()
-      setPaintedText(next)
-      return
-    }
-    paintCancel = scheduleTuiTimeout(
-      () => {
-        if (!streamPaintTimerMayFire(disposed)) return
-        paintCancel = undefined
+  createEffect(
+    () => ({ next: input.text(), final: input.final() }),
+    ({ next, final }) => {
+      const decision = streamPaintDecision({
+        final,
+        now: Date.now(),
+        lastPaintAt,
+        length: next.length,
+      })
+      paintCancel?.()
+      paintCancel = undefined
+      if (decision.action === "paint-now") {
         lastPaintAt = Date.now()
-        setPaintedText(input.text())
-      },
-      { name: "session.stream-paint", delayMs: decision.delayMs, unref: true },
-    )
-  })
+        setPaintedText(next)
+        flush()
+        return
+      }
+      paintCancel = scheduleTuiTimeout(
+        () => {
+          if (!streamPaintTimerMayFire(disposed)) return
+          paintCancel = undefined
+          lastPaintAt = Date.now()
+          setPaintedText(input.text())
+          flush()
+        },
+        { name: "session.stream-paint", delayMs: decision.delayMs, unref: true },
+      )
+    },
+  )
   onCleanup(() => {
     disposed = true
     paintCancel?.()

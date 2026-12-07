@@ -27,7 +27,7 @@ describe("ax-tui package integrity", () => {
     // installable for production consumers even though a downstream
     // precompiled distribution may exclude this entry and strip these
     // dependencies itself.
-    const babelDeps = ["@babel/core", "@babel/preset-typescript", "babel-plugin-module-resolver", "babel-preset-solid"]
+    const babelDeps = ["@babel/core", "@babel/preset-typescript", "babel-plugin-module-resolver", "@solidjs/babel-plugin"]
     for (const dep of babelDeps) {
       expect(transformSource, `transform entry should import ${dep}`).toContain(`from "${dep}"`)
       expect(tuiPackage.dependencies?.[dep], `${dep} should be a production dependency`).toBeTypeOf("string")
@@ -41,7 +41,7 @@ describe("ax-tui package integrity", () => {
     for (const entry of runtimeEntries) {
       const text = await readFile(path.join(repoRoot, "solid", entry), "utf8")
       expect(text, `${entry} must not import Babel`).not.toMatch(
-        /@babel\/|babel-preset-solid|babel-plugin-module-resolver/,
+        /@babel\/|@solidjs\/babel-plugin|babel-plugin-module-resolver/,
       )
     }
   })

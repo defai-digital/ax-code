@@ -18,7 +18,7 @@ describe("permission idle-once countdown", () => {
 
     // The tick is keyed to the request id and cleaned up on swap/unmount.
     expect(src).toContain("() => props.request.id")
-    expect(src).toContain("onCleanup(() => clearInterval(interval))")
+    expect(src).toContain("return () => clearInterval(interval)")
 
     // The client must never submit the auto-reply itself: the server deadline
     // is authoritative (first-writer-wins against human replies), so the

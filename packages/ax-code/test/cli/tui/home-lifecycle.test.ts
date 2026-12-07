@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { createRoot, createSignal, Show } from "solid-js"
+import { createRoot, createSignal, flush, Show } from "solid-js"
 import { dictionaries } from "../../../src/cli/tui/i18n"
 import { Installation } from "../../../src/installation"
 import type { PromptInfo } from "../../../src/cli/tui/component/prompt/prompt-info"
@@ -29,10 +29,7 @@ const mocked = vi.hoisted(() => ({
   commandTrigger: vi.fn(),
   promptType: undefined as unknown,
 }))
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 vi.mock("@tui/component/prompt", () => {
   const Prompt = (props: { ref: (ref: unknown) => void }) => {
     props.ref({
@@ -139,6 +136,7 @@ beforeEach(() => {
   mocked.revision = revision
   mocked.invalidate = () => {
     setRevision((value) => value + 1)
+    flush()
   }
   mocked.loaded = true
   mocked.failed = false
@@ -178,7 +176,9 @@ async function home() {
   return () =>
     createRoot((dispose) => {
       disposals.push(dispose)
-      return Home()
+      const result = Home()
+      flush()
+      return result
     })
 }
 

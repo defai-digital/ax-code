@@ -1,25 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createRoot } from "solid-js"
+import { createRoot, flush } from "solid-js"
 import { FrecencyProvider, type useFrecency } from "../../../src/cli/tui/component/prompt/frecency"
 
-vi.mock("solid-js", async () => {
-  const { createRequire } = await import("node:module")
-  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
-})
-vi.mock("solid-js/store", async () => {
-  const { createRequire } = await import("node:module")
-  const require = createRequire(import.meta.url)
-  require("solid-js/dist/solid.cjs")
-  const runtimePath = require.resolve("solid-js")
-  const previous = require.cache[runtimePath]
-  require.cache[runtimePath] = require.cache[require.resolve("solid-js/dist/solid.cjs")]
-  try {
-    return require("solid-js/store/dist/store.cjs") as typeof import("solid-js/store")
-  } finally {
-    if (previous) require.cache[runtimePath] = previous
-    else delete require.cache[runtimePath]
-  }
-})
+vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
 vi.mock("../../../src/cli/tui/context/helper", () => ({
   createSimpleContext: (input: { init: () => unknown }) => ({ provider: input.init }),
 }))
@@ -84,7 +67,9 @@ afterEach(async () => {
 function setup() {
   return createRoot((dispose) => {
     disposals.push(dispose)
-    return FrecencyProvider({}) as unknown as ReturnType<typeof useFrecency>
+    const result = FrecencyProvider({}) as unknown as ReturnType<typeof useFrecency>
+    flush()
+    return result
   })
 }
 

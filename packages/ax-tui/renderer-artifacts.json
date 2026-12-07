@@ -153,6 +153,8 @@
     "solid/jsx-dev-runtime.js",
     "solid/jsx-runtime.d.ts",
     "solid/jsx-runtime.js",
+    "solid/runtime.d.ts",
+    "solid/runtime.js",
     "solid/scripts/preload.d.ts",
     "solid/scripts/preload.js",
     "solid/scripts/preload.node.d.ts",

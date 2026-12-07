@@ -1,7 +1,7 @@
 import { PasteEvent, Selection, Timeline, type CliRenderer, type KeyEvent, type TimelineOptions } from "@defai-digital/ax-tui";
 import { type OverlayHandle, type OverlayOptions, type Renderable } from "@defai-digital/ax-tui";
 import { type KeymapLayer } from "@defai-digital/ax-tui";
-export declare const RendererContext: import("solid-js").Context<CliRenderer | undefined>;
+export declare const RendererContext: import("solid-js").Context<CliRenderer>;
 export declare const useRenderer: () => CliRenderer;
 /** Share renderer routing while disposing only this Solid owner's registrations. */
 export declare const useKeymap: () => {
@@ -15,7 +15,7 @@ export declare const useOverlay: () => {
     show: (content: Renderable, options?: OverlayOptions) => OverlayHandle;
 };
 export declare const onResize: (callback: (width: number, height: number) => void) => void;
-export declare const useTerminalDimensions: () => import("solid-js").Accessor<{
+export declare const useTerminalDimensions: () => import("solid-js").SourceAccessor<{
     width: number;
     height: number;
 }>;

@@ -1,8 +1,9 @@
 import { Global } from "@/global"
 import { Log } from "@/util/log"
 import { Filesystem } from "@/util/filesystem"
-import { createSignal, type Setter } from "solid-js"
-import { createStore, unwrap } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { createSignal, flush, type Setter } from "solid-js"
+import { createStore, snapshot } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { readOptionalJsonState } from "@tui/util/optional-json-state"
 import path from "path"
@@ -62,13 +63,15 @@ export function createKVStore() {
         values.theme = "digital-code"
         migrated = true
       }
-      setStore(values)
+      setStore(() => values)
+      flush()
     })
     .finally(() => {
       const buffered = pendingWrites
       pendingWrites = undefined
       if (buffered && Object.keys(buffered).length > 0) {
-        for (const [key, value] of Object.entries(buffered)) setStore(key, value)
+        for (const [key, value] of Object.entries(buffered)) setStore(storePath(key, value))
+        flush()
       }
       if (migrated || (buffered && Object.keys(buffered).length > 0)) persist()
       setReady(true)
@@ -80,9 +83,9 @@ export function createKVStore() {
 
   function persist() {
     if (persistenceBlocked) return
-    const snapshot = structuredClone(unwrap(store))
+    const value = structuredClone(snapshot(store))
     writeQueue = writeQueue.finally(() =>
-      Filesystem.writeJson(filePath, snapshot)
+      Filesystem.writeJson(filePath, value)
         .then(() => {
           writeFailureShown = false
         })
@@ -102,10 +105,10 @@ export function createKVStore() {
       return store
     },
     signal<T>(name: string, defaultValue: T) {
-      if (store[name] === undefined) setStore(name, defaultValue)
+      if (store[name] === undefined) setStore(storePath(name, defaultValue))
       return [
         function () {
-          return result.get(name)
+          return result.get(name, defaultValue)
         },
         function setter(next: Setter<T>) {
           result.set(name, next)
@@ -116,7 +119,8 @@ export function createKVStore() {
       return store[key] ?? defaultValue
     },
     set(key: string, value: any) {
-      setStore(key, value)
+      setStore(storePath(key, value))
+      flush()
       if (pendingWrites) {
         pendingWrites[key] = value
         return

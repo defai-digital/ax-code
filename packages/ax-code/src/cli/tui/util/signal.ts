@@ -1,7 +1,24 @@
-import { createSignal, type Accessor } from "solid-js"
-import { debounce, type Scheduled } from "@solid-primitives/scheduled"
+import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js"
 
-export function createDebouncedSignal<T>(value: T, ms: number): [Accessor<T>, Scheduled<[value: T]>] {
-  const [get, set] = createSignal(value)
-  return [get, debounce((v: T) => set(() => v), ms)]
+type DebouncedSetter<T> = ((value: T) => void) & { clear(): void }
+
+export function createDebouncedSignal<T>(value: T, ms: number): [Accessor<T>, DebouncedSetter<T>] {
+  const [get, set] = createSignal<T>(() => value)
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const clear = () => {
+    clearTimeout(timer)
+    timer = undefined
+  }
+  if (getOwner()) onCleanup(clear)
+
+  const schedule = (next: T) => {
+    clear()
+    timer = setTimeout(() => {
+      timer = undefined
+      set(() => next)
+    }, ms)
+  }
+
+  return [get, Object.assign(schedule, { clear })]
 }

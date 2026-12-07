@@ -1,12 +1,13 @@
 import type { Message, Provider, Session, Part, Todo, SessionStatus } from "@ax-code/sdk/v2"
-import { createStore, produce } from "solid-js/store"
+import { storePath } from "@solidjs/signals"
+import { createStore } from "solid-js"
 import { createSessionTreeIndex } from "../util/session-tree"
 import { useSDK } from "@tui/context/sdk"
 import { createSimpleContext } from "./helper"
 import type { Snapshot } from "@/snapshot"
 import { useExit } from "./exit"
 import { useArgs } from "./args"
-import { createEffect, createMemo, on, onMount, onCleanup, batch } from "solid-js"
+import { createEffect, createMemo, onCleanup, onSettled } from "solid-js"
 import { Log } from "@/util/log"
 import { SessionGoal } from "@/session/goal"
 import { withTimeout } from "@/util/timeout"
@@ -144,11 +145,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           client.session.messages({ sessionID, before, limit }, { throwOnError: true, signal })
       },
       applyPage(sessionID, page, cursor) {
-        setStore(
-          produce((draft) => {
-            applyEarlierMessagePage(draft, sessionID, page, cursor, { maxMessages: MAX_LOADED_SESSION_MESSAGES })
-          }),
-        )
+        setStore((draft) => {
+          applyEarlierMessagePage(draft, sessionID, page, cursor, { maxMessages: MAX_LOADED_SESSION_MESSAGES })
+        })
       },
     })
     // Turns another runtime (Desktop, a second CLI) runs on an open session reach the shared store
@@ -184,8 +183,8 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     const uiText = useLanguage().t
     const bootstrapFlow = createSyncBootstrapFlow({
       store,
-      setStatus: (status) => setStore("status", status),
-      setSessionLoaded: (loaded) => setStore("session_loaded", loaded),
+      setStatus: (status) => setStore(storePath("status", status)),
+      setSessionLoaded: (loaded) => setStore(storePath("session_loaded", loaded)),
       resetSessionSync() {
         earlierMessages.reset()
         sessionSync.reset()
@@ -277,7 +276,6 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       getActiveSessionID: () => store.active_session,
       getTranscriptGeneration: () => store.transcript_generation,
       getAutoReplyRequests: () => store.superLong,
-      batch,
       setStore,
       clearSessionSyncState: clearSession,
       replyPermission(payload) {
@@ -301,11 +299,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         const response = await sdk.client.config.providers({}, { throwOnError: true })
         if (requestID !== providerRefreshGeneration) return
         const data = normalizeProviderBootstrapPayload<Provider>(response.data)
-        setStore(
-          produce((draft) => {
-            applyProviderBootstrapState(draft, createProviderBootstrapSuccess(data))
-          }),
-        )
+        setStore((draft) => {
+          applyProviderBootstrapState(draft, createProviderBootstrapSuccess(data))
+        })
       },
       // An elided part snapshot names the prefix the worker believes this
       // renderer holds; a mismatch means a delta went missing. Refetch the
@@ -329,10 +325,10 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       },
     })
     registerSyncLifecycle({
-      onMount,
+      onMount: onSettled,
       onCleanup,
       watchConnection(source, onChange) {
-        createEffect(on(source, onChange))
+        createEffect(source, onChange)
       },
       unsubscribeEvents,
       sseConnected: () => sdk.sseConnected,
@@ -358,7 +354,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         // Truncated without a usable cursor (a live update evicted the oldest
         // loaded message): widen the window and refetch it from the newest end.
         const oldestBefore = store.message[sessionID]?.[0]?.id
-        setStore("message_window", sessionID, Math.min(loaded + MAX_SESSION_MESSAGES, MAX_LOADED_SESSION_MESSAGES))
+        setStore(
+          storePath("message_window", sessionID, Math.min(loaded + MAX_SESSION_MESSAGES, MAX_LOADED_SESSION_MESSAGES)),
+        )
         await sessionSync.sync(sessionID, { force: true })
         // No older message survived the reload because the byte budget evicted
         // it again: report the limit so the action does not loop silently.
@@ -366,7 +364,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         return oldestAfter && oldestBefore && oldestAfter >= oldestBefore ? "limit" : "loaded"
       },
       sessionAdoptHistoryCursor(sessionID, cursor) {
-        setStore(produce((draft) => adoptHistoryCursor(draft, sessionID, cursor)))
+        setStore((draft) => adoptHistoryCursor(draft, sessionID, cursor))
       },
       workspaceSync: syncWorkspaces,
       runtime: {
