@@ -62,8 +62,8 @@ onlyBuiltDependencies:
   - node-pty-prebuilt-multiarch
 
 overrides:
-  "glob@<14.0.2": "14.0.2"
-  "minimatch@<11.0.8": "11.0.8"
+  "glob@<14.0.6": "14.0.6"
+  "minimatch@<11.0.10": "11.0.10"
   "vite@>=8.0.0 <8.1.6": "8.1.6"
   "@ai-sdk/provider-utils@>=4.0.0 <4.0.33": "4.0.33"
   "serialize-javascript": ">=7.0.5"
@@ -77,14 +77,15 @@ overrides:
   "@hono/node-server@<2.1.6": "2.1.6"
   "hono@>=4.0.0 <4.13.16": "4.13.16"
   "postcss@<8.5.23": "8.5.23"
-  "fast-xml-parser@<5.12.0": "5.12.0"
+  "fast-xml-parser@<5.12.1": "5.12.1"
   "protobufjs@<7.6.5": "7.6.5"
   "@protobufjs/utf8@<1.1.1": "1.1.1"
   "fast-uri@<3.1.8": "3.1.8"
   "@humanfs/node@<0.16.8": "0.16.8"
   "browserslist@<4.28.7": "4.28.7"
   "fast-xml-builder@<1.1.7": "1.1.7"
-  "ws@<8.21.0": "8.21.0"
+  "ws@<8.23.0": "8.23.0"
+  "cross-spawn@<7.1.1": "7.1.1"
   "prismjs@<1.30.0": "1.30.0"
   "brace-expansion@<5.0.12": "5.0.12"
   "ip-address@<10.7.4": "10.7.4"
