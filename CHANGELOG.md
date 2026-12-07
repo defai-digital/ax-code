@@ -6,6 +6,23 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.31.11] - 2026-12-07
+
+### Changed
+
+- Upgrade the terminal UI to SolidJS 2.0.5 and update the bundled model catalog and download guide.
+
+### Fixed
+
+- Preserve session search, prompt history and attachments, and dialog focus under batched terminal updates.
+- Persist preference writes after rendering and keep toggles made before startup loading completes.
+- Keep terminal renderable IDs, optional refs, and styles consistent as JSX props change.
+- Isolate streaming repetition checks per output part and preserve valid output when delta delivery fails.
+
+### Security
+
+- Upgrade process, WebSocket, glob, matching, and XML parser dependencies to patched versions.
+
 ## [7.31.10] - 2026-11-28
 
 ### Fixed
