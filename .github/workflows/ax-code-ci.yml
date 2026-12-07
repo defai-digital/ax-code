@@ -159,7 +159,9 @@ jobs:
         with:
           checkout: "false"
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: rustup toolchain install --profile minimal --target wasm32-unknown-unknown
+      - run: |
+          rustup toolchain install --profile minimal
+          rustup target add wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
       - run: cargo test --manifest-path crates/Cargo.toml -p ax-code-diff-core -p ax-code-diff
       - run: pnpm build:native diff
