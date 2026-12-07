@@ -6,6 +6,16 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.31.12] - 2026-12-07
+
+### Fixed
+
+- Ignore stale terminal confirmation input and preserve follow-up dialogs opened by confirmation actions.
+
+### Changed
+
+- Pin native and Wasm builds to Rust 1.100.1 and harden the experimental Rust text-width kernel.
+
 ## [7.31.11] - 2026-12-07
 
 ### Changed
