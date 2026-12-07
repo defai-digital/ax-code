@@ -748,3 +748,34 @@ try {
 }
 `)
 })
+
+test.skipIf(!supportsFfi)("spread style tracks changes and removed keys on a Solid store", async () => {
+  await runSolidScenario(`
+import assert from "node:assert/strict"
+import { createStore } from "solid-js"
+import { testRender } from "@defai-digital/ax-tui/solid"
+
+const [style, setStyle] = createStore({ width: 6, zIndex: 2 })
+let box
+const setup = await testRender(() => <box ref={node => box = node} {...{style}} />, {
+  width: 20,
+  height: 2,
+  useKittyKeyboard: null,
+})
+try {
+  await setup.renderOnce()
+  assert.equal(box.width, 6)
+  assert.equal(box.zIndex, 2)
+
+  setStyle(draft => {
+    draft.width = 8
+    delete draft.zIndex
+  })
+  await setup.renderOnce()
+  assert.equal(box.width, 8)
+  assert.equal(box.zIndex, 0)
+} finally {
+  setup.renderer.destroy()
+}
+`)
+})

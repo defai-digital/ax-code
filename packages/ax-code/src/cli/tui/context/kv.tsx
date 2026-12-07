@@ -2,7 +2,7 @@ import { Global } from "@/global"
 import { Log } from "@/util/log"
 import { Filesystem } from "@/util/filesystem"
 import { storePath } from "@solidjs/signals"
-import { createSignal, flush, type Setter } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { createStore, snapshot } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { readOptionalJsonState } from "@tui/util/optional-json-state"
@@ -27,7 +27,7 @@ export function createKVStore() {
   // re-applied on top of the loaded values: persisting immediately would
   // snapshot a near-empty store (wiping kv.json), and the late read would
   // then revert the fresh value in memory.
-  let pendingWrites: Record<string, any> | undefined = {}
+  let pendingWrites: Map<string, unknown> | undefined = new Map()
 
   const loaded = readOptionalJsonState<Record<string, any>>(filePath)
     .then((result) => {
@@ -69,11 +69,11 @@ export function createKVStore() {
     .finally(() => {
       const buffered = pendingWrites
       pendingWrites = undefined
-      if (buffered && Object.keys(buffered).length > 0) {
-        for (const [key, value] of Object.entries(buffered)) setStore(storePath(key, value))
+      if (buffered?.size) {
+        for (const [key, value] of buffered) setStore(storePath(key, () => value))
         flush()
       }
-      if (migrated || (buffered && Object.keys(buffered).length > 0)) persist()
+      if (migrated || buffered?.size) persist()
       setReady(true)
     })
 
@@ -83,18 +83,18 @@ export function createKVStore() {
 
   function persist() {
     if (persistenceBlocked) return
-    const value = structuredClone(snapshot(store))
-    writeQueue = writeQueue.finally(() =>
-      Filesystem.writeJson(filePath, value)
-        .then(() => {
-          writeFailureShown = false
-        })
-        .catch((error) => {
-          if (writeFailureShown) return
-          writeFailureShown = true
-          log.warn("failed to persist kv store", { filePath, error })
-        }),
-    )
+    // A write made by a Solid effect settles after that effect returns.
+    // Snapshot in the writer so it also includes changes from that flush.
+    writeQueue = writeQueue.finally(async () => {
+      try {
+        await Filesystem.writeJson(filePath, structuredClone(snapshot(store)))
+        writeFailureShown = false
+      } catch (error) {
+        if (writeFailureShown) return
+        writeFailureShown = true
+        log.warn("failed to persist kv store", { filePath, error })
+      }
+    })
   }
 
   const result = {
@@ -110,8 +110,13 @@ export function createKVStore() {
         function () {
           return result.get(name, defaultValue)
         },
-        function setter(next: Setter<T>) {
-          result.set(name, next)
+        function setter(next: Exclude<T, Function> | ((previous: T) => T)) {
+          result.set(
+            name,
+            typeof next === "function"
+              ? (current: T | undefined) => (next as (previous: T) => T)(current ?? defaultValue)
+              : next,
+          )
         },
       ] as const
     },
@@ -119,13 +124,17 @@ export function createKVStore() {
       return store[key] ?? defaultValue
     },
     set(key: string, value: any) {
-      setStore(storePath(key, value))
+      setStore(
+        storePath(key, (current: unknown) => {
+          const next: unknown = typeof value === "function" ? value(current) : value
+          // Replay the value the user saw, rather than rerunning the updater
+          // against a different value when the initial file read finishes.
+          pendingWrites?.set(key, next)
+          return next
+        }),
+      )
       flush()
-      if (pendingWrites) {
-        pendingWrites[key] = value
-        return
-      }
-      persist()
+      if (!pendingWrites) persist()
     },
   }
   return result

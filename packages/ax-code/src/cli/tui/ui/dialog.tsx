@@ -132,28 +132,45 @@ function init(onUnavailable?: () => void) {
         evt.stopPropagation()
         return
       }
-      setStore(storePath("stack", store.stack.slice(0, -1)))
-      current.onClose?.()
+      const closed: Array<(() => void) | undefined> = []
+      setStore((draft) => {
+        const pending = draft.stack.pop()
+        if (pending) closed.push(pending.onClose)
+      })
       evt.preventDefault()
       evt.stopPropagation()
+      if (closed.length === 0) return
       refocus()
+      closeItems(closed)
     }
   })
 
   let focus: Renderable | null
   let cancelRefocus: (() => void) | undefined
-  function closeItem(item?: { onClose?: () => void }) {
-    if (!item?.onClose) return
-    try {
-      item.onClose()
-    } catch {
-      // Keep the dialog stack consistent even if a close callback throws.
+  function changeStack(next: (typeof store.stack)[number][]) {
+    let previous: Array<(() => void) | undefined> = []
+    setStore((draft) => {
+      // The draft includes dialogs queued earlier in the same input turn.
+      previous = draft.stack.map((item) => item.onClose)
+      draft.size = "medium"
+      draft.stack = next
+    })
+    return previous
+  }
+  function closeItems(callbacks: ReturnType<typeof changeStack>) {
+    for (const onClose of callbacks) {
+      try {
+        onClose?.()
+      } catch {
+        // Keep the dialog stack consistent even if a close callback throws.
+      }
     }
   }
   function refocus() {
     cancelRefocus?.()
     cancelRefocus = scheduleMicrotaskTask(
       () => {
+        cancelRefocus = undefined
         if (!isRenderableAlive(focus)) return
         function find(item: Renderable) {
           for (const child of renderableChildren<Renderable>(item, { name: "dialog-refocus-tree" })) {
@@ -184,14 +201,9 @@ function init(onUnavailable?: () => void) {
     },
     clear() {
       contextMenu.close()
-      for (const item of store.stack) {
-        closeItem(item)
-      }
-      ;(() => {
-        setStore(storePath("size", "medium"))
-        setStore(storePath("stack", []))
-      })()
-      refocus()
+      const previous = changeStack([])
+      if (previous.length > 0) refocus()
+      closeItems(previous)
     },
     replace(input: any, onClose?: () => void, footerKind?: string) {
       if (onUnavailable && footerDialogPolicy(footerKind) === "hint") {
@@ -200,22 +212,15 @@ function init(onUnavailable?: () => void) {
         return
       }
       contextMenu.close()
-      if (store.stack.length === 0) {
+      const previous = changeStack([{ element: input, onClose }])
+      if (previous.length === 0 && !cancelRefocus) {
         focus = renderer.currentFocusedRenderable
         blurRenderable(focus, { name: "dialog-open-blur-current-focus" })
       }
-      for (const item of store.stack) {
-        closeItem(item)
-      }
-      setStore(storePath("size", "medium"))
-      setStore(
-        storePath("stack", [
-          {
-            element: input,
-            onClose,
-          },
-        ]),
-      )
+      // Reopening before a dismissal restores focus keeps the original target.
+      cancelRefocus?.()
+      cancelRefocus = undefined
+      closeItems(previous)
     },
     get stack() {
       return store.stack

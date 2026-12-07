@@ -579,7 +579,8 @@ function createRenderer({
           const next = {};
           for (const prop in props) {
             if (prop === "children" || prop === "ref") continue;
-            next[prop] = props[prop];
+            const value = props[prop];
+            next[prop] = prop === "style" && value != null && typeof value === "object" ? { ...value } : value;
           }
           return next;
         },

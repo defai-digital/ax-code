@@ -1,5 +1,5 @@
 import { english, type Translate } from "@tui/i18n"
-import { type Accessor, type Setter } from "solid-js"
+import type { Accessor } from "solid-js"
 import type { CliRenderer, ScrollBoxRenderable } from "ax-tui"
 import type { DialogContext } from "@tui/ui/dialog"
 import { Clipboard } from "../../util/clipboard"
@@ -84,17 +84,17 @@ export function displayCommands(input: {
     }
   }
   session: Accessor<Session | undefined>
-  setConceal: (next: Setter<boolean>) => void
-  setShowDetails: (next: Setter<boolean>) => void
-  setShowAssistantStats: (next: Setter<boolean>) => void
-  setShowGenericToolOutput: (next: Setter<boolean>) => void
-  setShowHeader: (next: Setter<boolean>) => void
-  setShowScrollbar: (next: Setter<boolean>) => void
-  setShowThinking: (next: Setter<boolean>) => void
+  setConceal: (next: (previous: boolean) => boolean) => void
+  setShowDetails: (next: (previous: boolean) => boolean) => void
+  setShowAssistantStats: (next: (previous: boolean) => boolean) => void
+  setShowGenericToolOutput: (next: (previous: boolean) => boolean) => void
+  setShowHeader: (next: (previous: boolean) => boolean) => void
+  setShowScrollbar: (next: (previous: boolean) => boolean) => void
+  setShowThinking: (next: (previous: boolean) => boolean) => void
   setSidebar: (fn: () => "auto" | "hide") => void
   setSidebarOpen: (value: boolean) => void
   setMetadataDensity: (next: "auto" | "full" | "compact") => void
-  setTimestamps: (next: Setter<"hide" | "show">) => void
+  setTimestamps: (next: (previous: "hide" | "show") => "hide" | "show") => void
   metadataDensity: Accessor<"auto" | "full" | "compact">
   showAssistantMetadata: Accessor<boolean>
   showAssistantStats: Accessor<boolean>

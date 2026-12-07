@@ -355,7 +355,10 @@ export function createRenderer<NodeType>({
           const next: Record<string, any> = {}
           for (const prop in props) {
             if (prop === "children" || prop === "ref") continue
-            next[prop] = props[prop]
+            const value = props[prop]
+            // Style stores keep their identity as keys change. Read their
+            // shallow values while tracking so apply can diff both snapshots.
+            next[prop] = prop === "style" && value != null && typeof value === "object" ? { ...value } : value
           }
           return next
         },

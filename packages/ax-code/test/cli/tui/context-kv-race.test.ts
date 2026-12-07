@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest"
-import { createRoot } from "solid-js"
+import { createEffect, createRoot } from "solid-js"
 
 // Deferred initial read so tests control exactly when kv.json "loads".
 let resolveLoad: (value: unknown) => void
@@ -172,6 +172,71 @@ describe("tui kv store initial-load race", () => {
     }
   })
 
+  test("retains the result of multiple toggles made before the initial read", async () => {
+    const { kv, dispose } = makeKV()
+    try {
+      const [visible, toggle] = kv.signal("assistant_stats_visibility", true)
+      toggle((previous) => !previous)
+      expect(visible()).toBe(false)
+      toggle((previous) => !previous)
+      expect(visible()).toBe(true)
+
+      resolveLoad({ status: "found", value: { theme: "tokyonight", assistant_stats_visibility: true } })
+      await flush()
+      expect(visible()).toBe(true)
+      expect(writeJson).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        theme: "tokyonight",
+        assistant_stats_visibility: true,
+      })
+    } finally {
+      dispose()
+    }
+  })
+
+  test("uses the displayed signal default when toggling a key missing from disk", async () => {
+    const { kv, dispose } = makeKV()
+    try {
+      const [visible, toggle] = kv.signal("assistant_stats_visibility", true)
+      resolveLoad({ status: "found", value: { theme: "tokyonight" } })
+      await flush()
+      expect(visible()).toBe(true)
+
+      toggle((previous) => !previous)
+      expect(visible()).toBe(false)
+    } finally {
+      dispose()
+    }
+  })
+
+  test("keeps a re-entrant startup preference write ahead of the initial read", async () => {
+    const { kv, dispose } = makeKV()
+    let normalize = true
+    const disposeEffect = createRoot((dispose) => {
+      createEffect(
+        () => kv.get("shortcut_enabled"),
+        (enabled) => {
+          if (enabled === false && normalize) kv.set("shortcut_enabled", true)
+        },
+      )
+      return dispose
+    })
+    try {
+      kv.set("shortcut_enabled", false)
+      expect(kv.get("shortcut_enabled")).toBe(true)
+      normalize = false
+
+      resolveLoad({ status: "found", value: { theme: "tokyonight" } })
+      await flush()
+      expect(writeJson).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        theme: "tokyonight",
+        shortcut_enabled: true,
+      })
+    } finally {
+      disposeEffect()
+      dispose()
+    }
+  })
+
   test("post-load set() persists a full snapshot", async () => {
     const { kv, dispose } = makeKV()
     try {
@@ -185,6 +250,32 @@ describe("tui kv store initial-load race", () => {
         theme_mode: "light",
       })
     } finally {
+      dispose()
+    }
+  })
+
+  test("persists a preference written from the ready effect after Solid applies it", async () => {
+    const { kv, dispose } = makeKV()
+    const disposeEffect = createRoot((dispose) => {
+      // Startup handlers write preferences from effects once the store becomes ready.
+      createEffect(
+        () => kv.ready,
+        (ready) => {
+          if (ready) kv.set("setup_seen_v1", true)
+        },
+      )
+      return dispose
+    })
+    try {
+      resolveLoad({ status: "found", value: { theme: "tokyonight" } })
+      await flush()
+      expect(kv.get("setup_seen_v1")).toBe(true)
+      expect(writeJson).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        theme: "tokyonight",
+        setup_seen_v1: true,
+      })
+    } finally {
+      disposeEffect()
       dispose()
     }
   })

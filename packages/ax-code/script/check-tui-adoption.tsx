@@ -142,6 +142,33 @@ try {
   const background = new InputRenderable(setup.renderer, { id: "background-editor", width: 30 })
   setup.renderer.root.add(background)
   background.focus()
+  const closedDialogs: string[] = []
+  dialog.replace(() => <text>First dialog</text>, () => closedDialogs.push("first"))
+  dialog.replace(() => <text>Second dialog</text>, () => closedDialogs.push("second"))
+  dialog.clear()
+  await setup.flush()
+  assert.deepEqual(closedDialogs, ["first", "second"], "same-turn replacements and dismissal close every dialog once")
+  assert.equal(dialog.stack.length, 0)
+  assert.equal(setup.renderer.currentFocusedRenderable?.id, background.id)
+
+  dialog.replace(() => <input focused value="First modal input" />)
+  await setup.flush()
+  assert.notEqual(setup.renderer.currentFocusedRenderable, background)
+  dialog.clear()
+  dialog.replace(() => <input focused value="Replacement modal input" />)
+  await setup.flush()
+  dialog.clear()
+  await setup.flush()
+  assert.equal(setup.renderer.currentFocusedRenderable?.id, background.id, "immediate replacement preserves original focus")
+
+  let keyboardClosures = 0
+  dialog.replace(() => <text>Keyboard dismissal</text>, () => keyboardClosures++)
+  await setup.flush()
+  setup.mockInput.pressKey("c", { ctrl: true })
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.flush()
+  assert.equal(keyboardClosures, 1, "repeated Ctrl+C closes one dialog once")
+
   let confirmed = 0
   for (let repeat = 0; repeat < 3; repeat++) {
     dialog.replace(() => (
@@ -154,11 +181,11 @@ try {
       />
     ))
     await setup.flush()
-    const first = setup.renderer.currentFocusedRenderable
+    const first: Renderable | null = setup.renderer.currentFocusedRenderable
     assert(first instanceof TextareaRenderable)
     setup.mockInput.pressKey("TAB")
     await setup.flush()
-    const second = setup.renderer.currentFocusedRenderable
+    const second: Renderable | null = setup.renderer.currentFocusedRenderable
     assert(second instanceof TextareaRenderable && second !== first)
     setup.mockInput.pressKey("TAB", { shift: true })
     await setup.flush()
