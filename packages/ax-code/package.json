@@ -136,7 +136,6 @@
     "@silvia-odwyer/photon-node": "^0.3.4",
     "@solid-primitives/event-bus": "3.0.0",
     "@solidjs/signals": "2.0.5",
-    "@solidjs/web": "2.0.5",
     "@standard-schema/spec": "catalog:",
     "@zip.js/zip.js": "2.7.62",
     "acorn": "catalog:",
