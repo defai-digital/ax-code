@@ -1,5 +1,4 @@
 import { flush } from "solid-js"
-import { english } from "../../../src/cli/tui/i18n"
 import { describe, expect, test } from "vitest"
 import { readFileSync } from "node:fs"
 import { transformSync } from "esbuild"
@@ -186,23 +185,20 @@ describe("recover undo history", () => {
     const body = transformSync(source.slice(start, end), { loader: "ts" }).code
     let handler!: (event: any) => void
     const events: string[] = []
-    new Function("useKeyboard", "store", "props", "runDialogConfirmAction", "dialog", "setStore", "t", body)(
+    new Function("useKeyboard", "store", "isCurrent", "submit", body)(
       (fn: typeof handler) => {
         handler = fn
       },
       { active: "confirm" },
-      { title: "Restore all", onConfirm: () => events.push("confirm") },
-      (fn: () => void) => fn(),
-      { clear: () => events.push("clear") },
-      () => {},
-      english,
+      () => true,
+      (choice: string) => events.push(choice),
     )
     handler({
       name: "return",
       preventDefault: () => events.push("prevent"),
       stopPropagation: () => events.push("stop"),
     })
-    expect(events).toEqual(["prevent", "stop", "confirm", "clear"])
+    expect(events).toEqual(["prevent", "stop", "confirm"])
   })
   test("actual Solid effects automatically start recovery when the session first appears", async () => {
     const solid = (await import("ax-tui/solid/runtime")) as typeof import("solid-js")

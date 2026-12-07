@@ -20,6 +20,7 @@ const { KeybindProvider } = await import("../src/cli/tui/context/keybind")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
 const { DialogProvider, DialogStack, useDialog } = await import("../src/cli/tui/ui/dialog")
 const { CommandProvider } = await import("../src/cli/tui/component/dialog-command")
+const { DialogConfirm } = await import("../src/cli/tui/ui/dialog-confirm")
 const { DialogPrompt } = await import("../src/cli/tui/ui/dialog-prompt")
 const { FixedContextDialog } = await import("../src/cli/tui/component/dialog-fixed-context")
 const { createEffect } = await import("solid-js")
@@ -272,6 +273,56 @@ try {
       await setup.renderOnce()
       assert.equal(cancelledSubmissions, 0, "replaced prompt still started its deferred confirmation")
       assert(setup.captureCharFrame().includes("Replacement question"), "stale confirmation closed the replacement")
+
+      let accepted = 0
+      dialog.replace(() => (
+        <DialogConfirm title="Original confirmation" message="Continue?" onConfirm={() => accepted++} />
+      ))
+      await setup.flush()
+      dialog.replace(() => <DialogPrompt title="New question" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(accepted, 0, "Enter invoked a superseded confirmation")
+      assert(setup.captureCharFrame().includes("New question"), "superseded confirmation closed the replacement")
+
+      dialog.replace(() => (
+        <DialogConfirm
+          title="Continue to the next dialog"
+          message="Continue?"
+          onConfirm={() => {
+            accepted++
+            dialog.replace(() => <DialogPrompt title="Follow-up question" />)
+          }}
+        />
+      ))
+      await setup.flush()
+      setup.mockInput.pressKey("RETURN")
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(accepted, 1, "confirmation fired more than once before the next render")
+      assert(setup.captureCharFrame().includes("Follow-up question"), "confirming closed the next dialog")
+
+      for (const [key, expected] of [
+        ["RETURN", true],
+        ["RIGHT", false],
+        ["DISMISS", undefined],
+      ] as const) {
+        const choice = DialogConfirm.show(dialog, "Choose an action", "Continue?")
+        await setup.flush()
+        if (key === "RIGHT") {
+          setup.mockInput.pressArrow("right")
+          setup.mockInput.pressKey("RETURN")
+        } else if (key === "DISMISS") {
+          setup.mockInput.pressKey("c", { ctrl: true })
+        } else {
+          setup.mockInput.pressKey(key)
+        }
+        await setup.flush()
+        assert.equal(dialog.stack.length, 0, `${key} left the confirmation open`)
+        assert.equal(await choice, expected, `${key} returned the wrong confirmation result`)
+      }
     } finally {
       setup.renderer.destroy()
     }

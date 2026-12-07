@@ -4,7 +4,7 @@ import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
 import { storePath } from "@solidjs/signals"
 import { createStore, flush, For } from "solid-js"
-import { useKeyboard } from "ax-tui/solid"
+import { useKeyboard, type JSX } from "ax-tui/solid"
 import { useToast } from "./toast"
 import { Log } from "@/util/log"
 
@@ -20,14 +20,16 @@ export type DialogConfirmProps = {
 
 export type DialogConfirmResult = boolean | undefined
 
-export function DialogConfirm(props: DialogConfirmProps) {
+export function DialogConfirm(props: DialogConfirmProps): JSX.Element {
   const { t } = useLanguage()
   const dialog = useDialog()
+  const isCurrent = dialog.captureCurrent()
   const toast = useToast()
   const { theme } = useTheme()
   const [store, setStore] = createStore({
     active: "confirm" as "confirm" | "cancel",
   })
+  let submitted = false
 
   function runDialogConfirmAction(action: () => unknown, failureMessage: string) {
     const fail = (error: unknown) => {
@@ -49,18 +51,24 @@ export function DialogConfirm(props: DialogConfirmProps) {
     }
   }
 
+  function submit(choice: "confirm" | "cancel"): void {
+    if (!isCurrent() || submitted) return
+    submitted = true
+    if (choice === "confirm") {
+      runDialogConfirmAction(() => props.onConfirm?.(), t("error.confirm", { title: props.title }))
+    } else {
+      runDialogConfirmAction(() => props.onCancel?.(), t("error.cancel", { title: props.title }))
+    }
+    if (isCurrent()) dialog.clear()
+  }
+
   useKeyboard((evt) => {
+    if (evt.defaultPrevented || !isCurrent()) return
     if (evt.name === "return") {
       // Consume Enter before clearing the modal can refocus the prompt.
       evt.preventDefault()
       evt.stopPropagation()
-      if (store.active === "confirm") {
-        runDialogConfirmAction(() => props.onConfirm?.(), t("error.confirm", { title: props.title }))
-      }
-      if (store.active === "cancel") {
-        runDialogConfirmAction(() => props.onCancel?.(), t("error.cancel", { title: props.title }))
-      }
-      dialog.clear()
+      submit(store.active)
     }
 
     if (evt.name === "left" || evt.name === "right") {
@@ -74,7 +82,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
         <text attributes={TextAttributes.BOLD} fg={theme.text}>
           {props.title}
         </text>
-        <text fg={theme.textMuted} onMouseUp={() => dialog.clear()}>
+        <text fg={theme.textMuted} onMouseUp={() => isCurrent() && dialog.clear()}>
           esc
         </text>
       </box>
@@ -90,15 +98,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
               backgroundColor={key === store.active ? theme.primary : theme.backgroundElement}
               onMouseOver={() => setStore(storePath("active", key))}
               onMouseDown={() => setStore(storePath("active", key))}
-              onMouseUp={() => {
-                if (key === "confirm") {
-                  runDialogConfirmAction(() => props.onConfirm?.(), t("error.confirm", { title: props.title }))
-                }
-                if (key === "cancel") {
-                  runDialogConfirmAction(() => props.onCancel?.(), t("error.cancel", { title: props.title }))
-                }
-                dialog.clear()
-              }}
+              onMouseUp={() => submit(key)}
             >
               <text fg={key === store.active ? theme.selectedListItemText : theme.textMuted}>
                 {key === "cancel" ? (props.label ?? t("common.cancel")) : t("common.confirm")}
