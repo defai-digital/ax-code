@@ -14,6 +14,10 @@ function host() {
     stack = [{ element: undefined }]
   })
   return {
+    captureCurrent() {
+      const current = stack
+      return () => current === stack
+    },
     get stack() {
       return stack
     },

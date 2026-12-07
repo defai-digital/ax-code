@@ -106,6 +106,8 @@ function init(onUnavailable?: () => void) {
   const contextMenu = createContextMenu()
 
   const escapeHandlers = new WeakMap<(typeof store.stack)[number], () => boolean>()
+  // Solid batches view disposal. Invalidate queued actions at the transition itself.
+  let stackRevision = 0
 
   useKeyboard((evt) => {
     if (evt.defaultPrevented) return
@@ -140,6 +142,7 @@ function init(onUnavailable?: () => void) {
       evt.preventDefault()
       evt.stopPropagation()
       if (closed.length === 0) return
+      stackRevision++
       refocus()
       closeItems(closed)
     }
@@ -148,6 +151,7 @@ function init(onUnavailable?: () => void) {
   let focus: Renderable | null
   let cancelRefocus: (() => void) | undefined
   function changeStack(next: (typeof store.stack)[number][]) {
+    stackRevision++
     let previous: Array<(() => void) | undefined> = []
     setStore((draft) => {
       // The draft includes dialogs queued earlier in the same input turn.
@@ -191,6 +195,10 @@ function init(onUnavailable?: () => void) {
   onCleanup(() => cancelRefocus?.())
 
   return {
+    captureCurrent() {
+      const revision = stackRevision
+      return () => stackRevision === revision
+    },
     registerEscapeHandler(handler: () => boolean) {
       const item = store.stack.at(-1)
       if (!item) return () => {}

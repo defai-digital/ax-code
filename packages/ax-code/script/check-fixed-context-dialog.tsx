@@ -189,24 +189,28 @@ try {
 
       const pendingConfirm = Promise.withResolvers<void>()
       let confirmations = 0
+      let confirmedValue: string | undefined
       dialog.replace(() => (
         <DialogPrompt
           title="Pending question"
           value="Question draft"
-          onConfirm={async () => {
+          onConfirm={async (value) => {
             confirmations++
+            confirmedValue = value
             await pendingConfirm.promise
           }}
         />
       ))
       await setup.flush()
       await setup.renderOnce()
+      await setup.mockInput.typeText("!")
       setup.mockInput.pressKey("RETURN")
       await setup.flush()
       setup.mockInput.pressKey("RETURN")
       await setup.flush()
       const failures: string[] = []
       if (confirmations !== 1) failures.push(`pending prompt submitted ${confirmations} times`)
+      assert.equal(confirmedValue, "Question draft!", "editing continued before the prefilled prompt value")
       dialog.clear()
       dialog.replace(() => (
         <FixedContextDialog
@@ -258,6 +262,16 @@ try {
       dialog.clear()
       await setup.flush()
       assert.equal(cancelledSubmissions, 0, "closed prompt still started its deferred confirmation")
+
+      dialog.replace(() => <DialogPrompt title="Superseded question" onConfirm={() => cancelledSubmissions++} />)
+      await setup.flush()
+      await setup.renderOnce()
+      setup.mockInput.pressKey("RETURN")
+      dialog.replace(() => <DialogPrompt title="Replacement question" />)
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(cancelledSubmissions, 0, "replaced prompt still started its deferred confirmation")
+      assert(setup.captureCharFrame().includes("Replacement question"), "stale confirmation closed the replacement")
     } finally {
       setup.renderer.destroy()
     }

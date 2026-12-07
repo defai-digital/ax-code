@@ -15,6 +15,7 @@ changes belong to AX Coder.
 ### Fixed
 
 - Preserve session search, prompt history and attachments, and dialog focus under batched terminal updates.
+- Cancel queued confirmations when a prompt closes or is replaced, and place the caret at the end of prefilled text.
 - Persist preference writes after rendering and keep toggles made before startup loading completes.
 - Keep terminal renderable IDs, optional refs, and styles consistent as JSX props change.
 - Isolate streaming repetition checks per output part and preserve valid output when delta delivery fails.

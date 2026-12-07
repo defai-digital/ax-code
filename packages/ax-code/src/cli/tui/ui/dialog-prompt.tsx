@@ -31,6 +31,7 @@ export function DialogPrompt(props: DialogPromptProps) {
   const uiText = useLanguage().t
 
   const dialog = useDialog()
+  const isCurrent = dialog.captureCurrent()
   const toast = useToast()
   const { theme } = useTheme()
   let textarea: TextareaRenderable
@@ -41,21 +42,21 @@ export function DialogPrompt(props: DialogPromptProps) {
   })
 
   function runDialogPromptAction(action: () => unknown, failureMessage: string) {
-    if (!active || pending) return
+    if (!active || !isCurrent() || pending) return
     pending = true
     void Promise.resolve()
       .then(() => {
-        if (active) return action()
+        if (active && isCurrent()) return action()
       })
       .then(() => {
         // Only auto-clear on success when the caller hasn't opted to manage the
         // dialog lifecycle itself. Awaiting `action` first ensures async confirm
         // handlers (e.g. provider auth) keep the prompt open until they resolve.
-        if (active && props.autoClose !== false) dialog.clear()
+        if (active && isCurrent() && props.autoClose !== false) dialog.clear()
       })
       .catch((error) => {
         log.warn("dialog prompt confirm failed", { error, title: props.title })
-        if (!active) return
+        if (!active || !isCurrent()) return
         toast.show({
           message: error instanceof Error ? error.message : failureMessage,
           variant: "error",
@@ -67,17 +68,17 @@ export function DialogPrompt(props: DialogPromptProps) {
   }
 
   onSettled(() => {
+    if (!isCurrent()) return
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(
       () => {
-        focusRenderable(textarea, { name: "dialog-prompt-focus" })
+        if (isCurrent() && focusRenderable(textarea, { name: "dialog-prompt-focus" })) textarea.gotoLineEnd()
       },
       {
         name: "dialog-prompt-focus",
       },
     )
     return cancel
-    textarea.gotoLineEnd()
   })
 
   return (
