@@ -111,6 +111,8 @@ must make that script's `ax-tui-xcrun` wrapper available on PATH and set
 Generated artifacts, caches, manifest, and reports stay in the package's
 gitignored local working directory. The experiment is excluded from the published
 package and has no production import or automatic fallback.
+The reference builder compiles captured inputs in a private staging directory.
+It verifies source identity before replacing the artifacts and their manifest.
 
 The kernel imports `native/renderer/utf8.zig`. Its build uses the production
 uucode URL/hash and the same four Unicode table fields. Both arms use
@@ -223,8 +225,8 @@ Omit `--check` only to update the snapshot from a freshly built Zig reference.
 The cross-language test compares every Unicode scalar and exercises all three
 width modes, four tab widths, compound graphemes, malformed batches, result
 ownership, and native lease contention. Wasm instances have independent memory
-and can be loaded without Node FFI. Rust advertises width ABI 2, which requires
-the adapter to take an exclusive lease for the lifetime of the handle. The Zig
+and can be loaded without Node FFI. Rust advertises width ABI 3. Buffer access,
+measurement, and release require the handle's current lease token. The Zig
 reference exposes ABI 1.
 
 The standalone loader probe is `rust/native-smoke.c`. Compile it with the

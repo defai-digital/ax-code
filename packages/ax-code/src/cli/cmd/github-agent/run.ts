@@ -19,6 +19,7 @@ import { toErrorMessage } from "../../../util/error-message"
 import { Instance } from "../../../project/instance"
 import { isNonEmptyRecord } from "../../../util/record"
 import { parseJsonResult } from "../../../util/json-value"
+import { stringifyMasking } from "../../../util/json-masking"
 import { Process } from "../../../util/process"
 import { UI } from "../../ui"
 import { SUPPORTED_EVENTS, USER_EVENTS, REPO_EVENTS, requireOidcBaseUrl } from "./types"
@@ -54,18 +55,8 @@ import type { PromptFile } from "./prompts"
 export function formatGitHubAgentToolTitle(input: { title?: unknown; input?: unknown }): string {
   if (typeof input.title === "string" && input.title.length > 0) return input.title
   if (!isNonEmptyRecord(input.input)) return "Unknown"
-  const seen = new WeakSet<object>()
   try {
-    return (
-      JSON.stringify(input.input, (_key, value) => {
-        if (typeof value === "bigint") return value.toString()
-        if (value && typeof value === "object") {
-          if (seen.has(value)) return "[Circular]"
-          seen.add(value)
-        }
-        return value
-      }) ?? "Unknown"
-    )
+    return stringifyMasking(input.input) ?? "Unknown"
   } catch {
     return "Unknown"
   }

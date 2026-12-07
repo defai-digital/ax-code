@@ -15,6 +15,7 @@ import { Log } from "@/util/log"
 import { Env } from "@/util/env"
 import { Wildcard } from "@/util/wildcard"
 import { Filesystem } from "@/util/filesystem"
+import { stringifyMasking } from "@/util/json-masking"
 import os from "os"
 import path from "path"
 import z from "zod"
@@ -150,18 +151,8 @@ export namespace Permission {
   }
 
   function formatRulesetForDeniedError(ruleset: unknown) {
-    const seen = new WeakSet<object>()
     try {
-      return (
-        JSON.stringify(ruleset, (_key, value) => {
-          if (typeof value === "bigint") return value.toString()
-          if (value && typeof value === "object") {
-            if (seen.has(value)) return "[Circular]"
-            seen.add(value)
-          }
-          return value
-        }) ?? "undefined"
-      )
+      return stringifyMasking(ruleset) ?? "undefined"
     } catch {
       return "[Unserializable ruleset]"
     }

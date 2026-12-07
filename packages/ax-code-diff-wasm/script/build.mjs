@@ -14,11 +14,11 @@ try {
   throw new Error(`Install wasm-bindgen-cli ${version}: cargo install wasm-bindgen-cli --version ${version} --locked`)
 }
 if (installed !== `wasm-bindgen ${version}`) throw new Error(`Expected wasm-bindgen ${version}; got ${installed}`)
-// Use the same rustup toolchain whose Wasm standard library is installed.
-// A Homebrew cargo/rustc earlier on PATH otherwise misses rustup's targets.
-const toolchain = process.env.AX_DIFF_WASM_TOOLCHAIN || "stable"
-const cargo = execFileSync("rustup", ["which", "--toolchain", toolchain, "cargo"], { encoding: "utf8" }).trim()
-const rustc = execFileSync("rustup", ["which", "--toolchain", toolchain, "rustc"], { encoding: "utf8" }).trim()
+// Resolve cargo and the Wasm standard library from the same rustup toolchain.
+const override = process.env.AX_DIFF_WASM_TOOLCHAIN
+const selector = override ? ["--toolchain", override] : []
+const cargo = execFileSync("rustup", ["which", ...selector, "cargo"], { cwd: root, encoding: "utf8" }).trim()
+const rustc = execFileSync("rustup", ["which", ...selector, "rustc"], { cwd: root, encoding: "utf8" }).trim()
 execFileSync(
   cargo,
   [

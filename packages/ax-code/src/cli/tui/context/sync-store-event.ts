@@ -6,6 +6,7 @@ import type { PermissionRequest, QuestionRequest } from "@ax-code/sdk/v2"
 import { type StoreSetter } from "solid-js"
 import { executeHeadlessProjectionEffects } from "@/runtime/headless/effects"
 import type { HeadlessProjectionEffectHandlers } from "@/runtime/headless/effects"
+import { isWorkflowProbeEvent } from "@/runtime/headless/event"
 import {
   applyHeadlessProjectionEvent,
   type HeadlessProjectionEffect,
@@ -226,7 +227,7 @@ function dispatchHeadlessProjectionEvent<
   // Route projection updates through the shared headless reducer first.
   // Runtime probes and bootstrap still have TUI adapter scheduler/lifecycle
   // wiring that needs parity work before they can move safely.
-  switch (input.event.type) {
+  switch (isWorkflowProbeEvent(input.event) ? "workflow.probe" : input.event.type) {
     case "permission.asked":
     case "permission.replied":
     case "question.asked":
@@ -251,32 +252,9 @@ function dispatchHeadlessProjectionEvent<
     case "vcs.branch.updated":
     case "mcp.tools.changed":
     case "lsp.updated":
+    case "workflow.probe":
     case "code.index.progress":
     case "code.index.state":
-    case "workflow.run.created":
-    case "workflow.run.updated":
-    case "workflow.run.started":
-    case "workflow.run.blocked":
-    case "workflow.run.paused":
-    case "workflow.run.resumed":
-    case "workflow.run.completed":
-    case "workflow.run.failed":
-    case "workflow.run.cancelled":
-    case "workflow.phase.updated":
-    case "workflow.phase.started":
-    case "workflow.phase.completed":
-    case "workflow.phase.failed":
-    case "workflow.child.created":
-    case "workflow.child.updated":
-    case "workflow.child.started":
-    case "workflow.child.completed":
-    case "workflow.child.failed":
-    case "workflow.child.cancelled":
-    case "workflow.artifact.written":
-    case "workflow.budget.appended":
-    case "workflow.budget.warning":
-    case "workflow.budget.exceeded":
-    case "workflow.verification.attached":
     case "server.connected":
     case "server.heartbeat":
     case "server.resync_required":

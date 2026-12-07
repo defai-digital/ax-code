@@ -1,3 +1,5 @@
+import { isRecord } from "@/util/record"
+
 /**
  * Elide `text` from in-progress text/reasoning `message.part.updated`
  * snapshots when the deltas already forwarded on this stream cover a prefix
@@ -66,10 +68,6 @@ type PartTrack = {
   end?: number
   /** Last `TAIL_CHARS` of the covered text. Empty while coverage is invalid. */
   tail: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function integerOffset(value: unknown): number | undefined {

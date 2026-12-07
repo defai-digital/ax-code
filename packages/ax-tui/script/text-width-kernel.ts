@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { types } from "node:util"
 import type { Pointer } from "../src/platform/ffi.js"
 import { defaultExperimentDirectory, tuiRoot } from "./build-text-width-experiment.js"
 import { nativeSourceDigest } from "./native-source.js"
@@ -9,7 +10,13 @@ import { nativeSourceDigest } from "./native-source.js"
 export const textWidthByteCapacity = 1024 * 1024
 export const textWidthItemCapacity = 4096
 const referenceKernelAbi = 1
-const leasedKernelAbi = 2
+const leasedKernelAbi = 3
+const rangeSize = 2 * Uint32Array.BYTES_PER_ELEMENT
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")!.get!
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")!.get!
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")!.get!
+const typedArrayAt = Uint8Array.prototype.at
 export const widthMethods = ["unicode", "wcwidth", "no_zwj"] as const
 export type WidthMethod = (typeof widthMethods)[number]
 export interface TextWidthBatch {
@@ -18,12 +25,14 @@ export interface TextWidthBatch {
 }
 
 export function encodeTextWidthBatch(texts: readonly string[]): TextWidthBatch {
-  assert.ok(texts.length <= textWidthItemCapacity, "Text batch exceeds item capacity")
+  const count = texts.length
+  assert.ok(Number.isInteger(count) && count >= 0 && count <= textWidthItemCapacity, "Text batch exceeds item capacity")
   const encoder = new TextEncoder()
-  const ranges = new Uint32Array(texts.length * 2)
+  const ranges = new Uint32Array(count * 2)
   const parts: Uint8Array[] = []
   let size = 0
-  for (const [index, text] of texts.entries()) {
+  for (let index = 0; index < count; index++) {
+    const text = texts[index]
     assert.equal(typeof text, "string", "Text batch must contain strings")
     assert.ok(text.length <= textWidthByteCapacity - size, "Text batch exceeds byte capacity")
     const bytes = encoder.encode(text)
@@ -42,12 +51,12 @@ interface KernelExports {
   kernelAbiVersion(): number
   kernelByteCapacity(): number
   kernelItemCapacity(): number
-  kernelInput(): number | Pointer
-  kernelRanges(): number | Pointer
-  kernelWidths(): number | Pointer
-  kernelMeasure(count: number, byteLength: number, tabWidth: number, method: number): number
+  kernelInput(token?: number): number | Pointer
+  kernelRanges(token?: number): number | Pointer
+  kernelWidths(token?: number): number | Pointer
+  kernelMeasure(count: number, byteLength: number, tabWidth: number, method: number, token?: number): number
   kernelAcquire?(): number
-  kernelRelease?(): void
+  kernelRelease?(token: number): number
 }
 
 export interface TextWidthKernel {
@@ -58,6 +67,16 @@ export interface TextWidthKernel {
   read(): Uint32Array
   measure(texts: readonly string[], method?: WidthMethod, tabWidth?: number): Uint32Array
   close(): void
+}
+
+function byteView(array: Uint8Array | Uint32Array): Uint8Array {
+  // Use the built-in metadata and a fixed-length view. Subclasses may override
+  // the public properties, and a shared backing buffer can grow independently.
+  const length = typedArrayByteLength.call(array)
+  // Detached and out-of-bounds views also report zero bytes. This intrinsic
+  // validates the view without reading an element at the out-of-range index.
+  if (length === 0) typedArrayAt.call(array, Infinity)
+  return new Uint8Array(typedArrayBuffer.call(array), typedArrayByteOffset.call(array), length)
 }
 
 function bindKernel(
@@ -76,36 +95,63 @@ function bindKernel(
   assert.equal(exports.kernelByteCapacity(), textWidthByteCapacity)
   assert.equal(exports.kernelItemCapacity(), textWidthItemCapacity)
   const release = requireLease ? exports.kernelRelease : undefined
+  let token = 0
   if (requireLease) {
     assert.equal(typeof release, "function", "Missing text width kernel lease release")
-    assert.equal(exports.kernelAcquire?.(), 1, "Text width kernel is already leased or cannot be acquired")
+    // Wasm i32 results reach JavaScript as signed numbers.
+    const acquired = exports.kernelAcquire?.()
+    assert.ok(typeof acquired === "number", "Missing text width kernel lease acquire")
+    token = acquired >>> 0
+    assert.ok(token !== 0, "Text width kernel is already leased or cannot be acquired")
+  }
+  const leaseArgs: [token?: number] = requireLease ? [token] : []
+  const bufferView = (getPointer: KernelExports["kernelInput"], length: number) => {
+    const pointer = getPointer(...leaseArgs)
+    assert.ok(pointer, "Text width kernel denied buffer access")
+    return view(pointer, length)
   }
   let closed = false
+  let preparing = false
   let count = 0
   let byteLength = 0
   let ready = false
   let hasBatch = false
-  const guard = () => assert.ok(!closed, "Text width kernel is closed")
+  const guard = () => {
+    assert.ok(!closed, "Text width kernel is closed")
+    assert.ok(!preparing, "Text width kernel is preparing a batch")
+  }
+  const prepare = (operation: () => void): void => {
+    guard()
+    ready = false
+    hasBatch = false
+    preparing = true
+    try {
+      operation()
+    } finally {
+      preparing = false
+    }
+  }
+  const writeBatch = (batch: TextWidthBatch): void => {
+    const { bytes, ranges } = batch
+    assert.ok(types.isUint8Array(bytes) && types.isUint32Array(ranges), "Invalid batch buffers")
+    const input = byteView(bytes)
+    const packedRanges = byteView(ranges)
+    assert.ok(input.length <= textWidthByteCapacity, "Text batch exceeds byte capacity")
+    assert.ok(
+      packedRanges.length % rangeSize === 0 && packedRanges.length <= textWidthItemCapacity * rangeSize,
+      "Text batch exceeds item capacity or has incomplete ranges",
+    )
+    bufferView(exports.kernelInput, input.length).set(input)
+    bufferView(exports.kernelRanges, packedRanges.length).set(packedRanges)
+    count = packedRanges.length / rangeSize
+    byteLength = input.length
+    hasBatch = true
+  }
   const kernel: TextWidthKernel = {
     backend,
     memoryBytes,
     write(batch) {
-      guard()
-      ready = false
-      hasBatch = false
-      assert.ok(batch.bytes instanceof Uint8Array && batch.ranges instanceof Uint32Array, "Invalid batch buffers")
-      assert.ok(batch.bytes.length <= textWidthByteCapacity, "Text batch exceeds byte capacity")
-      assert.ok(
-        batch.ranges.length % 2 === 0 && batch.ranges.length <= textWidthItemCapacity * 2,
-        "Text batch exceeds item capacity or has incomplete ranges",
-      )
-      view(exports.kernelInput(), batch.bytes.length).set(batch.bytes)
-      view(exports.kernelRanges(), batch.ranges.byteLength).set(
-        new Uint8Array(batch.ranges.buffer, batch.ranges.byteOffset, batch.ranges.byteLength),
-      )
-      count = batch.ranges.length / 2
-      byteLength = batch.bytes.length
-      hasBatch = true
+      prepare(() => writeBatch(batch))
     },
     run(method = "unicode", tabWidth = 4) {
       guard()
@@ -116,7 +162,7 @@ function bindKernel(
         methodIndex >= 0 && Number.isInteger(tabWidth) && tabWidth >= 1 && tabWidth <= 255,
         "Invalid width method or tab width",
       )
-      const status = exports.kernelMeasure(count, byteLength, tabWidth, methodIndex)
+      const status = exports.kernelMeasure(count, byteLength, tabWidth, methodIndex, ...leaseArgs)
       assert.equal(status, 0, `Text width kernel rejected batch (status ${status})`)
       ready = true
     },
@@ -124,22 +170,20 @@ function bindKernel(
       guard()
       assert.ok(ready, "No successful text width result")
       // Always return owned results, never a view into a later batch or closed library.
-      const bytes = view(exports.kernelWidths(), count * 4).slice()
+      const bytes = bufferView(exports.kernelWidths, count * Uint32Array.BYTES_PER_ELEMENT).slice()
       return new Uint32Array(bytes.buffer)
     },
     measure(texts, method, tabWidth) {
-      guard()
-      ready = false
-      hasBatch = false
-      kernel.write(encodeTextWidthBatch(texts))
+      prepare(() => writeBatch(encodeTextWidthBatch(texts)))
       kernel.run(method, tabWidth)
       return kernel.read()
     },
     close() {
       if (closed) return
+      guard()
       closed = true
       try {
-        release?.()
+        if (release) assert.equal(release(token), 1, "Text width kernel rejected its active lease")
       } finally {
         close()
       }
@@ -212,18 +256,19 @@ export async function loadTextWidthKernel(backend: TextWidthKernel["backend"], d
 export async function loadNativeTextWidthKernel(path: string, requireLease = false): Promise<TextWidthKernel> {
   // Only the native arm loads FFI. The WASM arm runs without --experimental-ffi.
   const { dlopen, toArrayBuffer } = await import("../src/platform/ffi.js")
+  const leaseParameter = requireLease ? (["u32"] as const) : []
   const library = dlopen(path, {
     kernelAbiVersion: { args: [], returns: "u32" },
     kernelByteCapacity: { args: [], returns: "u32" },
     kernelItemCapacity: { args: [], returns: "u32" },
-    kernelInput: { args: [], returns: "ptr" },
-    kernelRanges: { args: [], returns: "ptr" },
-    kernelWidths: { args: [], returns: "ptr" },
-    kernelMeasure: { args: ["u32", "u32", "u32", "u32"], returns: "u32" },
+    kernelInput: { args: [...leaseParameter], returns: "ptr" },
+    kernelRanges: { args: [...leaseParameter], returns: "ptr" },
+    kernelWidths: { args: [...leaseParameter], returns: "ptr" },
+    kernelMeasure: { args: ["u32", "u32", "u32", "u32", ...leaseParameter], returns: "u32" },
     ...(requireLease
       ? {
           kernelAcquire: { args: [], returns: "u32" },
-          kernelRelease: { args: [], returns: "void" },
+          kernelRelease: { args: ["u32"], returns: "u32" },
         }
       : {}),
   })

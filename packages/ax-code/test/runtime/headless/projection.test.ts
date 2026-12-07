@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest"
+import { WORKFLOW_PROBE_EVENT_TYPES } from "../../../src/runtime/headless/event"
 import {
   applyHeadlessProjectionEvent,
   createHeadlessProjectionState,
@@ -331,9 +332,9 @@ describe("headless projection", () => {
   test("maps runtime events to runtime probe keys without TUI-specific handlers", () => {
     expect(runtimeProbeKeysForEvent({ type: "mcp.tools.changed" })).toEqual(["mcp"])
     expect(runtimeProbeKeysForEvent({ type: "lsp.updated" })).toEqual(["lsp", "debug-engine"])
-    expect(runtimeProbeKeysForEvent({ type: "workflow.run.updated", properties: {} })).toEqual(["workflow"])
-    expect(runtimeProbeKeysForEvent({ type: "workflow.run.completed", properties: {} })).toEqual(["workflow"])
-    expect(runtimeProbeKeysForEvent({ type: "workflow.budget.exceeded", properties: {} })).toEqual(["workflow"])
+    for (const type of WORKFLOW_PROBE_EVENT_TYPES) {
+      expect(runtimeProbeKeysForEvent({ type, properties: {} })).toEqual(["workflow"])
+    }
     expect(runtimeProbeKeysForEvent({ type: "vcs.branch.updated", properties: { branch: "main" } })).toEqual([])
   })
 

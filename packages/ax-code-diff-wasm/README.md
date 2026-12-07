@@ -12,8 +12,8 @@ installers.
 From the repository root:
 
 ```sh
-rustup target add wasm32-unknown-unknown --toolchain stable
-cargo install wasm-bindgen-cli --version 0.2.129 --locked
+rustup toolchain install --profile minimal --target wasm32-unknown-unknown
+RUSTC="$(rustup which rustc)" "$(rustup which cargo)" install wasm-bindgen-cli --version 0.2.129 --locked
 pnpm install
 pnpm build:native diff
 pnpm --dir packages/ax-code-diff-wasm build
@@ -25,9 +25,9 @@ pnpm --dir packages/ax-code-diff-wasm test:tarball --browser
 ```
 
 The build requires the CLI version matching the Rust binding dependency and
-uses rustup's compiler and target libraries even when Homebrew Rust precedes
-it on PATH. `AX_WASM_BINDGEN` may point to the CLI; `AX_DIFF_WASM_TOOLCHAIN`
-selects a rustup toolchain with the Wasm target installed. Generated `dist/`
+uses the repository toolchain through rustup. `AX_WASM_BINDGEN` may point to
+the CLI. `AX_DIFF_WASM_TOOLCHAIN` selects another rustup toolchain with the
+Wasm target installed. Generated `dist/`
 and `wasm/` artifacts are ignored; deploy both directories with `NOTICE`.
 Tests require real artifacts and the rebuilt native addon. Browser tests use
 Playwright Chromium or `AX_DIFF_WASM_CHROMIUM` (on macOS, installed Google

@@ -3,6 +3,7 @@ import { STATUS_CODES } from "http"
 import { Env } from "@/util/env"
 import { iife } from "@/util/iife"
 import { isRecord } from "@/util/record"
+import { stringifyMasking } from "@/util/json-masking"
 import { parseJsonRecord as parseJsonRecordUtil } from "@/util/json-record"
 import { toErrorMessage } from "@/util/error-message"
 import { Log } from "@/util/log"
@@ -181,18 +182,8 @@ export namespace ProviderError {
   }
 
   function stringifyResponseBody(body: Record<string, unknown>): string {
-    const seen = new WeakSet<object>()
     try {
-      return (
-        JSON.stringify(body, (_key, value) => {
-          if (typeof value === "bigint") return value.toString()
-          if (typeof value === "object" && value !== null) {
-            if (seen.has(value)) return "[Circular]"
-            seen.add(value)
-          }
-          return value
-        }) ?? "{}"
-      )
+      return stringifyMasking(body) ?? "{}"
     } catch (error) {
       return JSON.stringify({
         type: "error",

@@ -95,6 +95,56 @@ try {
     }
   }
   for (const kernel of kernels) {
+    kernel.measure(["aaaa"])
+    let byteReads = 0
+    kernel.write({
+      get bytes() {
+        return ++byteReads === 5 ? new Uint8Array(4) : Uint8Array.of(98)
+      },
+      ranges: Uint32Array.of(0, 4),
+    })
+    assert.equal(byteReads, 1)
+    assert.throws(() => kernel.run(), /status 2/)
+
+    const bytesWithOverrides = Uint8Array.of(65)
+    const rangesWithOverrides = Uint32Array.of(0, 1)
+    for (const array of [bytesWithOverrides, rangesWithOverrides]) {
+      for (const key of ["buffer", "byteOffset", "byteLength", "length"]) {
+        Object.defineProperty(array, key, {
+          get() {
+            assert.fail(`Read overridden typed-array metadata: ${key}`)
+          },
+        })
+      }
+    }
+    kernel.write({ bytes: bytesWithOverrides, ranges: rangesWithOverrides })
+    kernel.run()
+    assert.deepEqual([...kernel.read()], [1])
+    const mislabelledRanges = Object.setPrototypeOf(Uint8Array.of(0, 1), Uint32Array.prototype)
+    assert.throws(() => kernel.write({ bytes: Uint8Array.of(65), ranges: mislabelledRanges }), /Invalid batch buffers/)
+    const rangeStorage = new ArrayBuffer(12, { maxByteLength: 16 })
+    const fixedRanges = new Uint32Array(rangeStorage, 4, 2)
+    fixedRanges.set([0, 1])
+    kernel.write({ bytes: Uint8Array.of(0xff, 65, 0xff).subarray(1, 2), ranges: fixedRanges })
+    kernel.run()
+    assert.deepEqual([...kernel.read()], [1])
+    rangeStorage.resize(4)
+    assert.throws(() => kernel.write({ bytes: Uint8Array.of(65), ranges: fixedRanges }), TypeError)
+    assert.throws(() => kernel.read(), /No successful/)
+    assert.throws(
+      () =>
+        kernel.write({
+          get bytes() {
+            kernel.close()
+            return Uint8Array.of(65)
+          },
+          ranges: Uint32Array.of(0, 1),
+        }),
+      /preparing a batch/,
+    )
+    assert.throws(() => kernel.read(), /No successful/)
+    assert.throws(() => kernel.run(), /No prepared/)
+    assert.deepEqual([...kernel.measure(["recovered"])], [9])
     assert.deepEqual([...kernel.measure([])], [])
     assert.equal(kernel.measure(["a".repeat(textWidthByteCapacity)])[0], textWidthByteCapacity)
     const fullInput = new Uint8Array(textWidthByteCapacity).fill(65)

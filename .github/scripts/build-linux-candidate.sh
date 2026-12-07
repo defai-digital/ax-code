@@ -18,7 +18,8 @@ mkdir -p /opt/ax-release-node
 tar xJf "$node_archive" --strip-components=1 -C /opt/ax-release-node
 export PATH="/opt/ax-release-node/bin:/root/.cargo/bin:$PATH"
 npm install -g pnpm@10.33.4
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+rustup toolchain install --profile minimal
 export CARGO_BUILD_JOBS=2
 export CARGO_TARGET_DIR=/cache/target
 export AX_CODE_DISABLE_AUTOUPDATE=1 AX_CODE_DISABLE_AUTO_INDEX=1 AX_CODE_DISABLE_LSP_DOWNLOAD=1 AX_CODE_DISABLE_MODELS_FETCH=1 AX_CODE_DISABLE_PROJECT_CONFIG=1

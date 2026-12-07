@@ -34,6 +34,7 @@ import type { TodoWriteTool } from "../../../tool/todo"
 import { Locale } from "../../../util/locale"
 import { internalBaseUrl, isInternalHostname } from "../../../util/internal-url"
 import { isNonEmptyRecord, isRecord } from "../../../util/record"
+import { stringifyMasking } from "../../../util/json-masking"
 import {
   accountToolCompletion,
   buildAddDirRules,
@@ -190,18 +191,8 @@ export function missingRunPromptMessage(): string {
 
 export function formatRunToolFallbackInput(input: unknown): string {
   if (!isNonEmptyRecord(input)) return "Unknown"
-  const seen = new WeakSet<object>()
   try {
-    return (
-      JSON.stringify(input, (_key, value) => {
-        if (typeof value === "bigint") return value.toString()
-        if (value && typeof value === "object") {
-          if (seen.has(value)) return "[Circular]"
-          seen.add(value)
-        }
-        return value
-      }) ?? "Unknown"
-    )
+    return stringifyMasking(input) ?? "Unknown"
   } catch {
     return "Unknown"
   }

@@ -7,7 +7,8 @@
 
 mod width;
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::ptr;
+use core::sync::atomic::{AtomicU32, Ordering};
 use width::WidthMethod;
 
 #[cfg(all(target_env = "musl", panic = "abort", not(debug_assertions), not(test)))]
@@ -26,8 +27,8 @@ mod musl_release {
 
 const BYTE_CAPACITY: u32 = 1024 * 1024;
 const ITEM_CAPACITY: u32 = 4096;
-// ABI 2 requires callers to acquire the lease before accessing the buffers.
-const ABI_VERSION: u32 = 2;
+// ABI 3 requires the current lease token for every operation on the buffers.
+const ABI_VERSION: u32 = 3;
 
 const OK: u32 = 0;
 const INVALID_OPTIONS: u32 = 1;
@@ -35,7 +36,42 @@ const INVALID_RANGE: u32 = 2;
 const INVALID_UTF8: u32 = 3;
 const WORK_LIMIT_EXCEEDED: u32 = 4;
 
-static LEASED: AtomicBool = AtomicBool::new(false);
+// Even generations are available. Each intervening odd generation is a unique
+// ownership token. Stop at the final even value so an old token never recurs.
+const LEASE_EXHAUSTED: u32 = u32::MAX - 1;
+struct Lease(AtomicU32);
+
+impl Lease {
+    fn acquire(&self) -> u32 {
+        let generation = self.0.load(Ordering::Relaxed);
+        if generation & 1 != 0 || generation == LEASE_EXHAUSTED {
+            return 0;
+        }
+        let token = generation + 1;
+        match self
+            .0
+            .compare_exchange(generation, token, Ordering::Acquire, Ordering::Relaxed)
+        {
+            Ok(_) => token,
+            Err(_) => 0,
+        }
+    }
+
+    fn owns(&self, token: u32) -> bool {
+        token & 1 != 0 && self.0.load(Ordering::Relaxed) == token
+    }
+
+    fn release(&self, token: u32) -> bool {
+        if token & 1 == 0 || token == u32::MAX {
+            return false;
+        }
+        self.0
+            .compare_exchange(token, token + 1, Ordering::Release, Ordering::Relaxed)
+            .is_ok()
+    }
+}
+
+static LEASE: Lease = Lease(AtomicU32::new(0));
 static mut INPUT: [u8; BYTE_CAPACITY as usize] = [0; BYTE_CAPACITY as usize];
 static mut RANGES: [[u32; 2]; ITEM_CAPACITY as usize] = [[0; 2]; ITEM_CAPACITY as usize];
 static mut WIDTHS: [u32; ITEM_CAPACITY as usize] = [0; ITEM_CAPACITY as usize];
@@ -58,51 +94,60 @@ pub extern "C" fn kernelItemCapacity() -> u32 {
 /// Acquire exclusive use of the buffers for this loaded library or Wasm instance.
 #[unsafe(no_mangle)]
 pub extern "C" fn kernelAcquire() -> u32 {
-    u32::from(
-        LEASED
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok(),
-    )
+    LEASE.acquire()
 }
 
 /// Release the buffers.
 ///
 /// # Safety
-/// Only the current holder may release. No caller may access the buffers after release.
+/// A valid token may only be released after all buffer accesses have finished.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn kernelRelease() {
-    LEASED.store(false, Ordering::Release);
+pub unsafe extern "C" fn kernelRelease(token: u32) -> u32 {
+    u32::from(LEASE.release(token))
 }
 
 /// Return the input buffer. Only the lease holder may dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn kernelInput() -> *mut u8 {
-    (&raw mut INPUT).cast()
+pub extern "C" fn kernelInput(token: u32) -> *mut u8 {
+    if LEASE.owns(token) {
+        (&raw mut INPUT).cast()
+    } else {
+        ptr::null_mut()
+    }
 }
 
 /// Return the range buffer. Only the lease holder may dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn kernelRanges() -> *mut u32 {
-    (&raw mut RANGES).cast()
+pub extern "C" fn kernelRanges(token: u32) -> *mut u32 {
+    if LEASE.owns(token) {
+        (&raw mut RANGES).cast()
+    } else {
+        ptr::null_mut()
+    }
 }
 
 /// Return the widths buffer. Only the lease holder may read it.
 #[unsafe(no_mangle)]
-pub extern "C" fn kernelWidths() -> *const u32 {
-    (&raw const WIDTHS).cast()
+pub extern "C" fn kernelWidths(token: u32) -> *const u32 {
+    if LEASE.owns(token) {
+        (&raw const WIDTHS).cast()
+    } else {
+        ptr::null()
+    }
 }
 
 /// Validate and measure one batch while holding the exclusive lease.
 ///
 /// # Safety
-/// Only the lease holder may call this function. Callers may access the exported
-/// buffers before or after this call, with no concurrent accesses during the call.
+/// The token holder must finish any other accesses before calling and must
+/// keep the lease until this call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kernelMeasure(
     count: u32,
     byte_length: u32,
     tab_width: u32,
     method: u32,
+    token: u32,
 ) -> u32 {
     let method = match method {
         0 => WidthMethod::Unicode,
@@ -113,7 +158,7 @@ pub unsafe extern "C" fn kernelMeasure(
     if count > ITEM_CAPACITY
         || byte_length > BYTE_CAPACITY
         || !(1..=255).contains(&tab_width)
-        || !LEASED.load(Ordering::Relaxed)
+        || !LEASE.owns(token)
     {
         return INVALID_OPTIONS;
     }
@@ -122,7 +167,7 @@ pub unsafe extern "C" fn kernelMeasure(
     // excludes another owner, and the validated lengths fit each array.
     let (input, ranges, widths) = unsafe {
         (
-            core::slice::from_raw_parts(kernelInput(), byte_length as usize),
+            core::slice::from_raw_parts((&raw const INPUT).cast(), byte_length as usize),
             core::slice::from_raw_parts((&raw const RANGES).cast(), count as usize),
             core::slice::from_raw_parts_mut((&raw mut WIDTHS).cast(), count as usize),
         )
@@ -219,7 +264,8 @@ mod tests {
 
     #[test]
     fn one_owner_per_loaded_library() {
-        assert_eq!(kernelAcquire(), 1);
+        let first = kernelAcquire();
+        assert_ne!(first, 0);
         assert_eq!(
             std::thread::spawn(|| kernelAcquire())
                 .join()
@@ -227,9 +273,30 @@ mod tests {
             0
         );
         // SAFETY: This test acquired the only lease and has no active buffer accesses.
-        unsafe { kernelRelease() };
-        assert_eq!(kernelAcquire(), 1);
-        // SAFETY: This test owns the newly acquired lease.
-        unsafe { kernelRelease() };
+        assert_eq!(unsafe { kernelRelease(first) }, 1);
+        let second = kernelAcquire();
+        assert_ne!(second, 0);
+        assert_ne!(first, second);
+        // SAFETY: The stale token cannot use or release this test's active lease.
+        unsafe {
+            assert_eq!(kernelRelease(first), 0);
+            assert!(kernelInput(first).is_null());
+            assert!(kernelRanges(first).is_null());
+            assert!(kernelWidths(first).is_null());
+            assert_eq!(kernelMeasure(0, 0, 4, 0, first), INVALID_OPTIONS);
+            assert_eq!(kernelMeasure(0, 0, 4, 0, second), OK);
+            assert_eq!(kernelRelease(second), 1);
+        }
+    }
+
+    #[test]
+    fn lease_generation_exhaustion_cannot_reissue_an_old_token() {
+        let lease = Lease(AtomicU32::new(LEASE_EXHAUSTED - 2));
+        let token = lease.acquire();
+        assert_eq!(token, LEASE_EXHAUSTED - 1);
+        assert!(lease.release(token));
+        assert!(!lease.release(token));
+        assert!(!lease.release(u32::MAX));
+        assert_eq!(lease.acquire(), 0);
     }
 }

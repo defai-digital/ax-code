@@ -1,4 +1,5 @@
 import type { AssistantMessage, Part, UserMessage } from "@ax-code/sdk/v2"
+import { stringifyMasking } from "@/util/json-masking"
 import { agentLabel, userRoute, type AgentInfo } from "../routes/session/route"
 
 export type TranscriptOptions = {
@@ -30,22 +31,8 @@ function fence(content: string, language?: string) {
 }
 
 export function formatTranscriptJson(value: unknown): string {
-  const seen = new WeakSet<object>()
   try {
-    return (
-      JSON.stringify(
-        value,
-        (_key, next) => {
-          if (typeof next === "bigint") return next.toString()
-          if (next && typeof next === "object") {
-            if (seen.has(next)) return "[Circular]"
-            seen.add(next)
-          }
-          return next
-        },
-        2,
-      ) ?? "[Unserializable]"
-    )
+    return stringifyMasking(value, 2) ?? "[Unserializable]"
   } catch {
     return "[Unserializable]"
   }

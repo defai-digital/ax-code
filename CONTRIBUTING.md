@@ -51,8 +51,9 @@ We are not accepting external pull requests. PRs from non-team members will be c
 
 ## Working from source
 
-Use Node.js 26 or later and the pnpm version in `package.json`. Use the Rust
-toolchain in `rust-toolchain.toml` when building native addons.
+Use Node.js 26 or later and the pnpm version in `package.json`. Install rustup
+to build native addons with the toolchain in `rust-toolchain.toml`. Put
+rustup's shims first on PATH when running Cargo directly.
 
 ```bash
 git clone https://github.com/defai-digital/ax-code.git

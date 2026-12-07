@@ -1,5 +1,6 @@
 import type { LanguageModelV3Prompt } from "@ai-sdk/provider"
 import { toErrorMessage } from "@/util/error-message"
+import { stringifyMasking } from "@/util/json-masking"
 import type { CliAttachmentRef } from "./attachments"
 
 export interface CliPromptOptions {
@@ -62,18 +63,8 @@ function attachmentHint(refs: CliAttachmentRef[]): string {
 }
 
 function stringifyPromptValue(value: unknown): string {
-  const seen = new WeakSet<object>()
   try {
-    return (
-      JSON.stringify(value, (_key, next) => {
-        if (typeof next === "bigint") return next.toString()
-        if (typeof next === "object" && next !== null) {
-          if (seen.has(next)) return "[Circular]"
-          seen.add(next)
-        }
-        return next
-      }) ?? "null"
-    )
+    return stringifyMasking(value) ?? "null"
   } catch (error) {
     return JSON.stringify({
       serialization_error: toErrorMessage(error, "Unknown serialization error"),

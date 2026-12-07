@@ -34,6 +34,7 @@ import { TaskQueue } from "./task-queue"
 import { NamedError } from "@ax-code/util/error"
 import { Recorder } from "@/replay/recorder"
 import { SessionShard } from "./shard"
+import { stringifyMasking } from "@/util/json-masking"
 import { asRecord } from "@/util/record"
 import { toErrorMessage } from "../util/error-message"
 import { isCliUsageModel } from "@/provider/context-usage"
@@ -312,16 +313,8 @@ export namespace SessionProcessor {
     const toolcalls: Record<string, MessageV2.ToolPart> = {}
     const toolInputCache: Record<string, string> = {}
     const jsonSafeInput = (value: unknown): Record<string, any> => {
-      const seen = new WeakSet<object>()
       try {
-        const serialized = JSON.stringify(value, (_key, next) => {
-          if (typeof next === "bigint") return next.toString()
-          if (typeof next === "object" && next !== null) {
-            if (seen.has(next)) return "[Circular]"
-            seen.add(next)
-          }
-          return next
-        })
+        const serialized = stringifyMasking(value)
         if (serialized === undefined) return { value: safeString(value) }
         const parsed = JSON.parse(serialized)
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { value: parsed }

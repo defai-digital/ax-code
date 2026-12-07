@@ -1,6 +1,11 @@
 import type { PermissionRequest, QuestionRequest } from "@ax-code/sdk/v2"
 import { Binary } from "@ax-code/util/binary"
-import type { HeadlessRuntimeEvent, HeadlessRuntimeProbeKey, HeadlessRuntimeStatusEvent } from "./event"
+import {
+  isWorkflowProbeEvent,
+  type HeadlessRuntimeEvent,
+  type HeadlessRuntimeProbeKey,
+  type HeadlessRuntimeStatusEvent,
+} from "./event"
 
 import {
   admitsProjectionPart,
@@ -114,6 +119,11 @@ export function applyHeadlessProjectionEvent<
   } = {},
 ): HeadlessProjectionApplyResult {
   const effects: HeadlessProjectionEffect[] = []
+
+  if (isWorkflowProbeEvent(event)) {
+    effects.push({ type: "runtime.probe", key: "workflow" })
+    return { handled: true, effects }
+  }
 
   switch (event.type) {
     case "server.connected":
@@ -261,33 +271,6 @@ export function applyHeadlessProjectionEvent<
     case "code.index.state":
       effects.push({ type: "runtime.probe", key: "debug-engine" })
       return { handled: true, effects }
-
-    case "workflow.run.created":
-    case "workflow.run.updated":
-    case "workflow.run.started":
-    case "workflow.run.blocked":
-    case "workflow.run.paused":
-    case "workflow.run.resumed":
-    case "workflow.run.completed":
-    case "workflow.run.failed":
-    case "workflow.run.cancelled":
-    case "workflow.phase.updated":
-    case "workflow.phase.started":
-    case "workflow.phase.completed":
-    case "workflow.phase.failed":
-    case "workflow.child.created":
-    case "workflow.child.updated":
-    case "workflow.child.started":
-    case "workflow.child.completed":
-    case "workflow.child.failed":
-    case "workflow.child.cancelled":
-    case "workflow.artifact.written":
-    case "workflow.budget.appended":
-    case "workflow.budget.warning":
-    case "workflow.budget.exceeded":
-    case "workflow.verification.attached":
-      effects.push({ type: "runtime.probe", key: "workflow" })
-      return { handled: true, effects }
   }
 
   const _exhaustive: never = event
@@ -295,6 +278,7 @@ export function applyHeadlessProjectionEvent<
 }
 
 export function runtimeProbeKeysForEvent(event: HeadlessRuntimeStatusEvent): HeadlessRuntimeProbeKey[] {
+  if (isWorkflowProbeEvent(event)) return ["workflow"]
   switch (event.type) {
     case "mcp.tools.changed":
       return ["mcp"]
@@ -305,31 +289,6 @@ export function runtimeProbeKeysForEvent(event: HeadlessRuntimeStatusEvent): Hea
       return ["debug-engine"]
     case "vcs.branch.updated":
       return []
-    case "workflow.run.created":
-    case "workflow.run.updated":
-    case "workflow.run.started":
-    case "workflow.run.blocked":
-    case "workflow.run.paused":
-    case "workflow.run.resumed":
-    case "workflow.run.completed":
-    case "workflow.run.failed":
-    case "workflow.run.cancelled":
-    case "workflow.phase.updated":
-    case "workflow.phase.started":
-    case "workflow.phase.completed":
-    case "workflow.phase.failed":
-    case "workflow.child.created":
-    case "workflow.child.updated":
-    case "workflow.child.started":
-    case "workflow.child.completed":
-    case "workflow.child.failed":
-    case "workflow.child.cancelled":
-    case "workflow.artifact.written":
-    case "workflow.budget.appended":
-    case "workflow.budget.warning":
-    case "workflow.budget.exceeded":
-    case "workflow.verification.attached":
-      return ["workflow"]
   }
   return []
 }
@@ -363,8 +322,7 @@ function upsertByID<T extends { id: string }>(list: T[], item: T, complete = fal
 
 // Merge snapshot fields onto the existing entry instead of replacing it.
 // Replacing the object (`list[i] = item`) swaps the Solid store proxy
-// identity, which makes identity-keyed consumers (`<For>` rows,
-// `sameDisplayPart` caches) destroy and recreate the whole message/part
+// identity, which makes identity-keyed `<For>` rows destroy and recreate the whole message/part
 // component subtree — during streaming that meant a remount + full markdown
 // re-lex every part-snapshot window (the "backend is running, screen looks
 // frozen" storm). Merging keeps the row mounted and lets fine-grained field

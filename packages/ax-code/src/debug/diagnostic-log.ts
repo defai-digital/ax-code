@@ -3,6 +3,7 @@ import { appendFileSync } from "fs"
 import path from "path"
 import os from "os"
 import type { ReplayEvent } from "@/replay/event"
+import { stringifyMasking } from "@/util/json-masking"
 import { toErrorMessage } from "@/util/error-message"
 import { Log } from "@/util/log"
 import { asRecordOrUndefined } from "@/util/record"
@@ -421,7 +422,7 @@ function redactValue(input: unknown) {
 
 function safeStringify(input: unknown) {
   try {
-    return JSON.stringify(input, createJsonReplacer())
+    return stringifyMasking(input)
   } catch {
     return undefined
   }
@@ -437,18 +438,6 @@ function safeJsonLine(input: unknown) {
         pid: process.pid,
       })) + "\n"
   )
-}
-
-function createJsonReplacer() {
-  const seen = new WeakSet<object>()
-  return (_key: string, value: unknown) => {
-    if (typeof value === "bigint") return value.toString()
-    if (value && typeof value === "object") {
-      if (seen.has(value)) return "[Circular]"
-      seen.add(value)
-    }
-    return value
-  }
 }
 
 function redactUrl(input: string) {

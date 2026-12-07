@@ -9,11 +9,11 @@
 #endif
 
 typedef uint32_t (*get_number)(void);
-typedef void (*release_lease)(void);
-typedef uint8_t *(*get_input)(void);
-typedef uint32_t *(*get_ranges)(void);
-typedef const uint32_t *(*get_widths)(void);
-typedef uint32_t (*measure_batch)(uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t (*release_lease)(uint32_t);
+typedef uint8_t *(*get_input)(uint32_t);
+typedef uint32_t *(*get_ranges)(uint32_t);
+typedef const uint32_t *(*get_widths)(uint32_t);
+typedef uint32_t (*measure_batch)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 
 int main(int argc, char **argv) {
     if (argc != 2) {
@@ -47,35 +47,41 @@ int main(int argc, char **argv) {
     get_widths widths = (get_widths)SYMBOL("kernelWidths");
     measure_batch measure = (measure_batch)SYMBOL("kernelMeasure");
     if (!abi || !byte_capacity || !item_capacity || !acquire || !release || !input || !ranges || !widths || !measure ||
-        abi() != 2 || byte_capacity() != 1024 * 1024 || item_capacity() != 4096 ||
-        acquire() != 1 || acquire() != 0) {
-        fprintf(stderr, "Wrong Rust width ABI or lease state\n");
+        abi() != 3 || byte_capacity() != 1024 * 1024 || item_capacity() != 4096) {
+        fprintf(stderr, "Wrong Rust width ABI\n");
         return 1;
     }
 
-    memcpy(input(), "a\xe4\xb8\xad", 4);
-    uint32_t *range = ranges();
+    uint32_t token = acquire();
+    if (!token || acquire() != 0 || input(0) || ranges(0) || widths(0)) {
+        fprintf(stderr, "Wrong Rust width lease state\n");
+        return 1;
+    }
+    memcpy(input(token), "a\xe4\xb8\xad", 4);
+    uint32_t *range = ranges(token);
+    const uint32_t *result = widths(token);
     range[0] = 0;
     range[1] = 1;
     range[2] = 1;
     range[3] = 3;
-    if (measure(2, 4, 4, 0) != 0 || widths()[0] != 1 || widths()[1] != 2) {
+    if (measure(2, 4, 4, 0, token) != 0 || result[0] != 1 || result[1] != 2) {
         fprintf(stderr, "Unexpected Rust width result\n");
         return 1;
     }
     range[1] = 4;
     range[2] = 2;
     range[3] = 1;
-    if (measure(2, 4, 4, 0) != 3 || widths()[0] != 1 || widths()[1] != 2) {
+    if (measure(2, 4, 4, 0, token) != 3 || result[0] != 1 || result[1] != 2) {
         fprintf(stderr, "Invalid UTF-8 modified batch output\n");
         return 1;
     }
-    release();
-    if (acquire() != 1) {
-        fprintf(stderr, "Rust width lease was not reusable\n");
+    if (release(token) != 1) return 1;
+    uint32_t next = acquire();
+    if (!next || next == token || release(token) != 0 || input(token) || ranges(token) || widths(token) ||
+        measure(0, 0, 4, 0, token) != 1 || measure(0, 0, 4, 0, next) != 0 || release(next) != 1) {
+        fprintf(stderr, "Rust width lease allowed stale access\n");
         return 1;
     }
-    release();
 #ifdef _WIN32
     if (!FreeLibrary(library)) return 1;
 #else

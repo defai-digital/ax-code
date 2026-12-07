@@ -14,8 +14,8 @@
  * this completes, `ax-code doctor` reports native addons as installed.
  */
 
-import { spawnSync } from "node:child_process"
-import { resolve, dirname, join } from "node:path"
+import { execFileSync, spawnSync } from "node:child_process"
+import { delimiter, resolve, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { writeFileSync, existsSync } from "node:fs"
 
@@ -55,7 +55,7 @@ function parseArgs(argv: string[]) {
   return { debug: flags.has("debug"), evidenceCache: flags.has("evidence-cache"), selected }
 }
 
-function buildPackage(pkg: NativePkg, debug: boolean, evidenceCache: boolean): boolean {
+function buildPackage(pkg: NativePkg, debug: boolean, evidenceCache: boolean, env: NodeJS.ProcessEnv): boolean {
   const script = debug ? "build:debug" : "build"
   console.log(`\n→ pnpm --filter ${pkg.pkgName} run ${script}`)
   const args = ["--filter", pkg.pkgName, "run", script]
@@ -63,6 +63,7 @@ function buildPackage(pkg: NativePkg, debug: boolean, evidenceCache: boolean): b
   const result = spawnSync("pnpm", args, {
     stdio: "inherit",
     cwd: ROOT,
+    env,
     // On Windows `pnpm` is `pnpm.cmd`; spawnSync can't resolve it without a
     // shell (mirrors build-node-tui's runNpm), else it ENOENTs instantly.
     shell: process.platform === "win32",
@@ -102,9 +103,19 @@ function main() {
 
   console.log(`Building ${toBuild.length} native package(s) in ${debug ? "debug" : "release"} mode...`)
 
+  // N-API's metadata lookup and build both resolve Cargo from PATH.
+  const cargo = execFileSync("rustup", ["which", "cargo"], { cwd: ROOT, encoding: "utf8" }).trim()
+  const toolchainBin = dirname(cargo)
+  const executableSuffix = process.platform === "win32" ? ".exe" : ""
+  const env = {
+    ...process.env,
+    PATH: [toolchainBin, process.env.PATH].filter(Boolean).join(delimiter),
+    RUSTC: process.env.RUSTC ?? join(toolchainBin, `rustc${executableSuffix}`),
+    RUSTDOC: process.env.RUSTDOC ?? join(toolchainBin, `rustdoc${executableSuffix}`),
+  }
   let failed = 0
   for (const pkg of toBuild) {
-    if (!buildPackage(pkg, debug, evidenceCache)) failed++
+    if (!buildPackage(pkg, debug, evidenceCache, env)) failed++
   }
 
   if (failed > 0) {
