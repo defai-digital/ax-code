@@ -2,6 +2,7 @@ import { Log } from "@/util/log"
 import { type ChildProcess, spawnSync } from "node:child_process"
 
 const log = Log.create({ service: "bash-process-cleanup" })
+export const BASH_PIPE_DRAIN_MS = 250
 
 export function closeBashPipesAfterDrain(proc: ChildProcess, onCutoff: () => void) {
   // Exit can precede the final pipe data. Allow normal close to drain it.
@@ -11,7 +12,7 @@ export function closeBashPipesAfterDrain(proc: ChildProcess, onCutoff: () => voi
     if (open.length === 0) return
     onCutoff()
     for (const stream of open) stream?.destroy()
-  }, 250).unref()
+  }, BASH_PIPE_DRAIN_MS).unref()
   proc.once("close", () => clearTimeout(timer))
 }
 

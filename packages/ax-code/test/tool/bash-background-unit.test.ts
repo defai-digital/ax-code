@@ -4,6 +4,7 @@ import { EventEmitter } from "events"
 import { PassThrough } from "node:stream"
 import type { ChildProcess } from "child_process"
 import { BackgroundShell } from "../../src/tool/bash-background"
+import { Shell } from "../../src/shell/shell"
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -79,6 +80,51 @@ describe("BackgroundShell registry", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  test("kill waits for the output drain after process-tree termination returns", async () => {
+    const stdout = new PassThrough()
+    const proc = Object.assign(fakeProc(), { stdout, stderr: null })
+    const sessionID = "ses_bg_kill_drain"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+    vi.spyOn(Shell, "killTree").mockImplementation(async () => {
+      proc.emit("exit", null, "SIGTERM")
+    })
+
+    const killed = BackgroundShell.kill(info.id, sessionID)
+    await Promise.resolve()
+    stdout.end("shutdown output\n")
+    proc.emit("close", null, "SIGTERM")
+
+    expect(await killed).toMatchObject({ status: "killed", outputStatus: "complete" })
+    expect(BackgroundShell.read(info.id, sessionID)?.output).toBe("shutdown output\n")
+  })
+
+  test.each(["completion", "incremental read"] as const)(
+    "waiting for %s preserves the replay buffer for the first output observer",
+    async (mode) => {
+      const proc = fakeProc()
+      const sessionID = "ses_bg_passive_observer"
+      const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+      const stdout = proc.stdout as unknown as EventEmitter
+      stdout.emit("data", Buffer.from("early line\n"))
+      expect(BackgroundShell.read(info.id, sessionID)?.output).toBe("early line\n")
+
+      const waiting =
+        mode === "completion"
+          ? BackgroundShell.waitForCompletion(sessionID)
+          : BackgroundShell.waitAndRead(info.id, sessionID, { timeoutMs: 2000 })
+      stdout.emit("data", Buffer.from("next line\n"))
+      const observed = vi.fn()
+      BackgroundShell.observe(info.id, sessionID, { onOutput: observed })
+      proc.emit("close", 0, null)
+      await waiting
+
+      expect(observed.mock.calls).toEqual([
+        ["stdout", "early line\n"],
+        ["stdout", "next line\n"],
+      ])
+    },
+  )
+
   test("reports incomplete output if a descendant holds the pipe open", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setImmediate", "clearImmediate"] })
     const stdout = new PassThrough()
@@ -97,6 +143,40 @@ describe("BackgroundShell registry", () => {
       output: "captured\n",
       dropped: true,
     })
+  })
+
+  test("flushes the normally ended stdout decoder when stderr hits the drain cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    const proc = Object.assign(fakeProc(), { stdout, stderr, exitCode: 0 })
+    const sessionID = "ses_bg_stderr_held"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+    stderr.once("close", () => proc.emit("close", 0, null))
+    const stdoutEnded = new Promise<void>((resolve) => stdout.once("end", resolve))
+    stdout.end(Buffer.from([0xe2, 0x82]))
+    await stdoutEnded
+    stderr.write(Buffer.from([0xe2, 0x82]))
+    proc.emit("exit", 0, null)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(BackgroundShell.read(info.id, sessionID)).toMatchObject({ output: "\ufffd", dropped: true })
+  })
+
+  test("clears the stdin flush timer when a write completes synchronously", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const stdin = new PassThrough()
+    vi.spyOn(stdin, "write").mockImplementation((_data, ...args: unknown[]) => {
+      const callback = args.at(-1)
+      if (typeof callback === "function") callback(null)
+      return true
+    })
+    const proc = Object.assign(fakeProc(), { stdin })
+    const sessionID = "ses_bg_synchronous_write"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+
+    expect(await BackgroundShell.write(info.id, sessionID, "input", {})).toMatchObject({ pending: false })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   test("waitAndRead abort rejects without consuming later output", async () => {

@@ -2032,7 +2032,10 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
           const onClose = () => {
             cleanup()
             // Cutoffs discard partial UTF-8 sequences at the end of a pipe.
-            if (!truncated && !outputDrainTimedOut) output += stdoutDecoder.end() + stderrDecoder.end()
+            if (!truncated) {
+              if (!outputDrainTimedOut || proc.stdout?.readableEnded) output += stdoutDecoder.end()
+              if (!outputDrainTimedOut || proc.stderr?.readableEnded) output += stderrDecoder.end()
+            }
             resolve()
           }
 
