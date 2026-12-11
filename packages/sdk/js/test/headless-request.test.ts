@@ -28,6 +28,41 @@ const receipt = {
 } satisfies HeadlessSteerReceipt
 
 describe("headless steering and capability contracts", () => {
+  test("return cancels an idle HTTP event subscription with a read in flight", async () => {
+    const reading = Promise.withResolvers<void>()
+    const cancelled = vi.fn()
+    const controller = new AbortController()
+    const client = createHeadlessClient({
+      baseUrl: "http://127.0.0.1:4096",
+      fetch: async () =>
+        new Response(
+          new ReadableStream(
+            {
+              pull: () => reading.resolve(),
+              cancel: cancelled,
+            },
+            { highWaterMark: 0 },
+          ),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    })
+    const subscription = client.subscribe({ signal: controller.signal })
+    const pending = subscription.next()
+    try {
+      await reading.promise
+      const returned = vi.fn()
+      const closing = subscription.return(undefined).then(returned)
+      await vi.waitFor(() => expect(returned).toHaveBeenCalledWith({ done: true, value: undefined }), { timeout: 250 })
+      await closing
+      expect(await pending).toMatchObject({ done: true })
+      expect(cancelled).toHaveBeenCalledOnce()
+      expect(controller.signal.aborted).toBe(false)
+    } finally {
+      controller.abort()
+      await subscription.return(undefined)
+    }
+  })
+
   test.each([
     {
       kind: "permission",

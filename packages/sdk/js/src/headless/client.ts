@@ -59,7 +59,7 @@ import type {
 import { createHttpSseTransport } from "./http-transport.js"
 import { runHeadlessRequest, type HeadlessRequestOptions } from "./request.js"
 import { checkHeadlessRuntimeCompatibility, type HeadlessCompatibilityRequirements } from "./compatibility.js"
-import type { HeadlessTransport } from "./transport.js"
+import { createCancellableSubscription, type HeadlessTransport } from "./transport.js"
 import { errorMessage, parseHeadlessRuntimeJsonBody, parseHeadlessRuntimeResponseBody } from "./util.js"
 
 /** Options for `createHeadlessClient`: base URL or custom transport, directory, and headers. */
@@ -695,8 +695,10 @@ export function createHeadlessClient(input: HeadlessClientOptions) {
         })
       },
     },
-    async *subscribe(options: HeadlessSubscribeOptions = {}): AsyncGenerator<Event> {
-      yield* transport.subscribe(options)
+    subscribe({ signal }: HeadlessSubscribeOptions = {}): AsyncGenerator<Event> {
+      return createCancellableSubscription(signal, async function* (signal) {
+        yield* transport.subscribe({ signal })
+      })
     },
   }
 }

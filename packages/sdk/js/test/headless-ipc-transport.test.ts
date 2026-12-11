@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rm } from "node:fs/promises"
-import { HeadlessRequestError } from "../src/headless.js"
+import { createHeadlessClient, HeadlessRequestError } from "../src/headless.js"
 import { createIpcTransport } from "../src/headless/ipc-transport.js"
 import * as ipcProtocol from "../src/headless/ipc-protocol.js"
 import {
@@ -96,6 +96,13 @@ describe("ipc transport client", () => {
               id: message.id,
               status: 200,
               body: true,
+            })
+          } else if (message.path === "/null" || message.path === "/session/null/abort") {
+            await writeIpcMessage(socket, {
+              type: "response",
+              id: message.id,
+              status: 200,
+              body: null,
             })
           } else {
             await writeIpcMessage(socket, {
@@ -254,6 +261,20 @@ describe("ipc transport client", () => {
     }
   })
 
+  test("preserves an explicit JSON null response", async () => {
+    const transport = createIpcTransport({ socketPath })
+    try {
+      await expect(transport.requestJson({ method: "GET", path: "/null" })).resolves.toBeNull()
+      await expect(transport.sendCommand({ type: "session.abort", sessionID: "null" })).resolves.toEqual({
+        accepted: true,
+        status: 200,
+        body: null,
+      })
+    } finally {
+      await transport.close?.()
+    }
+  })
+
   test("includes directory and workspace headers", async () => {
     const transport = createIpcTransport({
       socketPath,
@@ -346,7 +367,7 @@ describe("ipc transport client", () => {
     }
   })
 
-  test("unwraps matching global event envelopes and filters other directories", async () => {
+  test("keeps global controls and matching workspace events when filtering IPC envelopes", async () => {
     const directory = "/workspace/current/"
     const transport = createIpcTransport({ socketPath, directory })
     try {
@@ -362,22 +383,41 @@ describe("ipc transport client", () => {
             payload: { type: "session.created", properties: { info: { id: "ignored" } } },
           },
         })
+        for (const payload of [
+          { type: "server.resync_required", properties: { reason: "cursor_expired", cursor: "latest" } },
+          { type: "server.connected", properties: {} },
+          { type: "server.heartbeat", properties: {} },
+        ]) {
+          await writeIpcMessage(socket, { type: "event", event: { directory: "global", payload } })
+        }
         await writeIpcMessage(socket, {
           type: "event",
           event: {
             directory: "/workspace/current",
-            payload: { type: "server.connected", properties: {} },
+            payload: { type: "session.created", properties: { info: { id: "matching" } } },
           },
         })
       }
 
       const next = await nextEvent
-      if (next.done) throw new Error("IPC event subscription ended unexpectedly")
-      expect(next.value).toEqual({ type: "server.connected", properties: {} })
-
+      expect(next.value).toEqual({
+        type: "server.resync_required",
+        properties: { reason: "cursor_expired", cursor: "latest" },
+      })
       const state = createHeadlessProjectionState()
-      expect(applyHeadlessProjectionEvent(state, next.value)).toEqual({ handled: true, effects: [] })
+      expect(applyHeadlessProjectionEvent(state, next.value!)).toEqual({
+        handled: true,
+        effects: [{ type: "bootstrap.reload" }],
+      })
+      const connected = await subscription.next()
+      expect(connected.value).toEqual({ type: "server.connected", properties: {} })
+      applyHeadlessProjectionEvent(state, connected.value!)
       expect(state.stream_health).toBe("connected")
+      expect((await subscription.next()).value).toEqual({ type: "server.heartbeat", properties: {} })
+      expect((await subscription.next()).value).toMatchObject({
+        type: "session.created",
+        properties: { info: { id: "matching" } },
+      })
     } finally {
       await transport.close?.()
     }
@@ -549,25 +589,29 @@ describe("ipc transport client", () => {
     }
   })
 
-  test("return ends an idle subscription without closing the shared socket", async () => {
-    const transport = createIpcTransport({ socketPath })
-    try {
-      await transport.requestJson({ path: "/global/health", method: "GET" })
-      const subscription = transport.subscribe()[Symbol.asyncIterator]()
-      const pending = subscription.next()
-      let returned = false
-      const closing = subscription.return!().then((result) => {
-        returned = true
-        return result
-      })
-      await vi.waitFor(() => expect(returned).toBe(true), { timeout: 200 })
-      expect(await closing).toMatchObject({ done: true })
-      expect(await pending).toMatchObject({ done: true })
-      expect(await transport.requestJson({ path: "/global/health", method: "GET" })).toEqual({ healthy: true })
-    } finally {
-      await transport.close?.()
-    }
-  })
+  test.each(["transport", "client"])(
+    "return ends an idle %s subscription without closing the shared socket",
+    async (surface) => {
+      const transport = createIpcTransport({ socketPath })
+      try {
+        await transport.requestJson({ path: "/global/health", method: "GET" })
+        const source = surface === "client" ? createHeadlessClient({ transport }) : transport
+        const subscription = source.subscribe()[Symbol.asyncIterator]()
+        const pending = subscription.next()
+        let returned = false
+        const closing = subscription.return!().then((result) => {
+          returned = true
+          return result
+        })
+        await vi.waitFor(() => expect(returned).toBe(true), { timeout: 200 })
+        expect(await closing).toMatchObject({ done: true })
+        expect(await pending).toMatchObject({ done: true })
+        expect(await transport.requestJson({ path: "/global/health", method: "GET" })).toEqual({ healthy: true })
+      } finally {
+        await transport.close?.()
+      }
+    },
+  )
 
   test("a late first subscriber receives buffered events after remote EOF", async () => {
     const transport = createIpcTransport({ socketPath })

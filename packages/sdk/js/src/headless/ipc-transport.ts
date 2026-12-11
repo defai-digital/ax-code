@@ -5,7 +5,7 @@ import { HeadlessRequestError, runHeadlessRequest, type HeadlessRequestOptions }
 import { withDirectoryHeaders, withWorkspaceHeaders } from "../protocol.js"
 import type { Event } from "../v2/index.js"
 import type { HeadlessRuntimeCommand, HeadlessRuntimeCommandResult } from "./command.js"
-import type { HeadlessTransport, HeadlessTransportRequest, HeadlessTransportSubscribeOptions } from "./transport.js"
+import { createCancellableSubscription, type HeadlessTransport, type HeadlessTransportRequest } from "./transport.js"
 import {
   readIpcMessages,
   type IpcErrorMessage,
@@ -309,7 +309,7 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
     async requestJson<TResult>(request: HeadlessTransportRequest): Promise<TResult> {
       const response = await writeRequest(request)
       ensureOkResponse(response, request)
-      return (response.body ?? true) as TResult
+      return (response.body === undefined ? true : response.body) as TResult
     },
 
     async sendCommand(
@@ -355,22 +355,8 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
       }
     },
 
-    subscribe({ signal }: HeadlessTransportSubscribeOptions = {}): AsyncGenerator<Event> {
-      const stop = new AbortController()
-      const subscription = subscribeEvents(signal ? AbortSignal.any([signal, stop.signal]) : stop.signal)
-      const end = subscription.return.bind(subscription)
-      const fail = subscription.throw.bind(subscription)
-      // Async generators serialize return/throw behind pending reads. Wake the
-      // read before asking the generator to close.
-      subscription.return = (value) => {
-        stop.abort()
-        return end(value)
-      }
-      subscription.throw = (error) => {
-        stop.abort()
-        return fail(error)
-      }
-      return subscription
+    subscribe({ signal } = {}) {
+      return createCancellableSubscription(signal, subscribeEvents)
     },
 
     async close() {
@@ -452,7 +438,9 @@ function normalizeIpcEvent(value: unknown, directory?: string): Event | undefine
 
   const payload = value.payload
   if (!isRecord(payload) || typeof payload.type !== "string") return undefined
-  if (directory !== undefined) {
+  // The global stream uses a sentinel for server-wide events, including
+  // reconnect and resync controls that every directory must see.
+  if (directory !== undefined && value.directory !== "global") {
     if (typeof value.directory !== "string" || resolvePath(value.directory) !== resolvePath(directory)) {
       return undefined
     }
@@ -496,7 +484,7 @@ function commandResult(
 ): HeadlessRuntimeCommandResult {
   ensureOkResponse(response, request)
   if (response.status === 202) return { accepted: true, status: 202 }
-  return { accepted: true, status: 200, body: response.body ?? true }
+  return { accepted: true, status: 200, body: response.body === undefined ? true : response.body }
 }
 
 function commandRoute(
