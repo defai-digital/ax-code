@@ -40,7 +40,7 @@ jobs:
           checkout: "false"
 
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Test repository scripts
         run: pnpm run test:scripts

@@ -6,6 +6,7 @@ on:
       - ".github/workflows/ax-code-ci.yml"
       - ".github/actions/build-evidence-cache/**"
       - ".github/actions/setup-ax-code-toolchain/**"
+      - ".npmrc"
       - "packages/ax-agent-runtime/**"
       - "packages/ax-wiki/**"
       - "patches/**"
@@ -18,9 +19,14 @@ on:
       - "turbo.json"
       - "packages/ax-code/**"
       - "packages/ax-tui/**"
+      - "packages/akitty-sdk/**"
+      - "packages/ax-computer/**"
       - "packages/ax-code-intel/**"
       - "packages/ax-code-reason/**"
       - "packages/ax-code-diff-wasm/**"
+      - "packages/ax-code-*-native/**"
+      - "packages/ax-code-index-core/**"
+      - "packages/ax-code-daemon/**"
       - "crates/**"
       - "packages/sdk/**"
       - "packages/util/**"
@@ -35,6 +41,7 @@ on:
       - ".github/workflows/ax-code-ci.yml"
       - ".github/actions/build-evidence-cache/**"
       - ".github/actions/setup-ax-code-toolchain/**"
+      - ".npmrc"
       - "packages/ax-agent-runtime/**"
       - "packages/ax-wiki/**"
       - "patches/**"
@@ -47,9 +54,14 @@ on:
       - "turbo.json"
       - "packages/ax-code/**"
       - "packages/ax-tui/**"
+      - "packages/akitty-sdk/**"
+      - "packages/ax-computer/**"
       - "packages/ax-code-intel/**"
       - "packages/ax-code-reason/**"
       - "packages/ax-code-diff-wasm/**"
+      - "packages/ax-code-*-native/**"
+      - "packages/ax-code-index-core/**"
+      - "packages/ax-code-daemon/**"
       - "crates/**"
       - "packages/sdk/**"
       - "packages/util/**"
@@ -60,12 +72,6 @@ on:
     # Weekly qualification of supported native platforms.
     - cron: "11 7 * * 1"
   workflow_dispatch:
-    inputs:
-      live:
-        description: Run live ax-code tests
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -235,18 +241,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Validate workflow_dispatch inputs
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        run: |
-          case "${{ inputs.live }}" in
-            true|false) ;;
-            *)
-              echo "FAIL: live must be true or false"
-              exit 1
-              ;;
-          esac
-
       - name: Setup Ax-code JS toolchain
         uses: ./.github/actions/setup-ax-code-toolchain
         with:
@@ -254,7 +248,10 @@ jobs:
           node-version: "26"
 
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Summarize ax-code risk map
+        run: pnpm --dir packages/ax-code run test:risk
 
       - name: Verify installed dependency security patches
         run: |
@@ -300,6 +297,16 @@ jobs:
       - name: Typecheck ax-code
         run: pnpm --dir packages/ax-code run typecheck
 
+      - name: Upload the test risk inventory
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ax-code-test-risk
+          path: .internal/reports/testing/test-risk.md
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   deterministic:
     name: deterministic (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
@@ -325,7 +332,7 @@ jobs:
           node-version: "26"
 
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Compile SDK
         run: pnpm --dir packages/sdk/js exec tsc
@@ -363,19 +370,14 @@ jobs:
           # coverage remains a local AX_TEST_COVERAGE=1 run.
           pnpm --dir packages/ax-code run test:ci -- deterministic --rerun-on-fail 0
 
-      - name: Summarize ax-code risk map
-        if: always()
-        run: pnpm --dir packages/ax-code run test:risk
-
       - name: Upload deterministic reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: ax-code-deterministic-report-${{ matrix.shard }}
-          path: |
-            .internal/reports/testing/junit/
-            .internal/reports/testing/test-risk.md
+          path: .internal/reports/testing/junit/
+          include-hidden-files: true
           if-no-files-found: ignore
 
   runtime-contract:
@@ -391,7 +393,7 @@ jobs:
           checkout: "false"
           node-version: "26"
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Compile SDK
         run: pnpm --dir packages/sdk/js exec tsc
       - name: Run runtime contract tests without retries
@@ -403,15 +405,13 @@ jobs:
           retention-days: 14
           name: ax-code-runtime-contract-report
           path: .internal/reports/testing/runtime-contract/
+          include-hidden-files: true
           if-no-files-found: error
 
-  # Previously excluded e2e files now run automatically. Collect first-attempt
-  # hosted evidence before making this newly exercised group a required check.
   integration:
     name: Offline process and server integration
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     env:
       AX_TEST_MAX_WORKERS: "2"
       AX_CODE_DISABLE_SHARE: "true"
@@ -422,7 +422,7 @@ jobs:
           checkout: "false"
           node-version: "26"
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Compile SDK
         run: pnpm --dir packages/sdk/js exec tsc
       - name: Build Plugin
@@ -435,19 +435,7 @@ jobs:
           node script/rebuild-node-pty.mjs
           node script/verify-pty.cjs packages/ax-code/node_modules/node-pty-prebuilt-multiarch
       - name: Run offline integration without retries
-        id: integration-tests
         run: pnpm --dir packages/ax-code run test:ci -- integration --rerun-on-fail 0 --dir ../../.internal/reports/testing/integration
-      - name: Report advisory integration status
-        if: always()
-        shell: bash
-        env:
-          OUTCOME: ${{ steps.integration-tests.outcome }}
-        run: |
-          echo "### Offline integration (advisory during qualification)" >> "$GITHUB_STEP_SUMMARY"
-          echo "First-attempt result: ${OUTCOME:-not run}" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$OUTCOME" != success ]; then
-            echo "::warning::Offline integration did not pass; inspect the retained reports before promotion."
-          fi
       - name: Retain integration logs, file inventory, exit status, and JUnit
         if: always()
         uses: actions/upload-artifact@v7
@@ -455,6 +443,7 @@ jobs:
           retention-days: 14
           name: ax-code-integration-report
           path: .internal/reports/testing/integration/
+          include-hidden-files: true
           if-no-files-found: error
 
   # Heavy or timing-sensitive integration suites excluded from the
@@ -475,7 +464,7 @@ jobs:
           checkout: "false"
           node-version: "26"
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Compile SDK
         run: pnpm --dir packages/sdk/js exec tsc
       - name: Run quarantined integration suites
@@ -487,44 +476,8 @@ jobs:
           retention-days: 14
           name: ax-code-quarantine-report
           path: .internal/reports/testing/quarantine/
+          include-hidden-files: true
           if-no-files-found: error
-
-  live:
-    if: github.event_name == 'workflow_dispatch' && inputs.live
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      AX_CODE_DISABLE_SHARE: "true"
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Ax-code JS toolchain
-        uses: ./.github/actions/setup-ax-code-toolchain
-        with:
-          checkout: "false"
-          node-version: "26"
-
-      - name: Install deps
-        run: pnpm install --frozen-lockfile
-
-      - name: Build SDK
-        run: pnpm exec tsc
-        working-directory: packages/sdk/js
-
-      - name: Build Plugin
-        run: pnpm --dir packages/plugin run build
-
-      - name: Run live ax-code tests
-        run: pnpm --dir packages/ax-code run test:ci -- live
-
-      - name: Upload live reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          retention-days: 14
-          name: ax-code-live-report
-          path: .internal/reports/testing/junit/*.xml
-          if-no-files-found: ignore
 
   # Exercise the in-repo framework from a clean checkout.
   # Native delivery and its integrity checks belong to packages/ax-tui.
@@ -543,25 +496,13 @@ jobs:
           node-version: "26"
 
       - name: Install deps
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Build SDK
-        run: pnpm --dir packages/sdk/js run build
+      - name: Compile SDK
+        run: pnpm --dir packages/sdk/js exec tsc
 
       - name: Install source launcher
-        run: AX_CODE_BIN_DIR="$GITHUB_WORKSPACE/.tmp/tui-smoke-bin" pnpm run setup:cli -- --source
-
-      - name: Test Node 26 launcher admission and literal paths
-        working-directory: packages/ax-code
-        env:
-          AX_TEST_FILES: test/script/node-launcher.test.ts,test/script/source-launcher.test.ts
-        run: pnpm exec vitest run --retry=0
-
-      - name: Qualify TUIMCP private endpoints and full CLI on Node 26
-        working-directory: packages/ax-code
-        env:
-          AX_TEST_FILES: test/tuimcp/controller.test.ts,test/tuimcp/endpoint.test.ts,test/tuimcp/mcp.test.ts
-        run: pnpm exec vitest run --retry=0
+        run: AX_CODE_BIN_DIR="$GITHUB_WORKSPACE/.tmp/tui-smoke-bin" pnpm run setup:cli -- --source --override-homebrew
 
       - name: Cache manifest-verified TUI native dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -610,8 +551,26 @@ jobs:
         continue-on-error: true
         run: pnpm --dir packages/ax-code run check:inline-pty
 
+      - name: Build the startup smoke PTY dependency
+        timeout-minutes: 5
+        run: node script/rebuild-node-pty.mjs
+
       - name: TUI startup smoke
-        run: pnpm --dir packages/ax-code run tui:startup-smoke -- --bin "$GITHUB_WORKSPACE/.tmp/tui-smoke-bin/ax-code"
+        run: >
+          pnpm --dir packages/ax-code run tui:startup-smoke --
+          --bin "$GITHUB_WORKSPACE/.tmp/tui-smoke-bin/ax-code"
+          --temp-root "$GITHUB_WORKSPACE/.tmp/tui-startup-smoke"
+          --timeout-ms 45000
+
+      - name: Retain failed startup diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ax-code-tui-startup-debug
+          path: .tmp/tui-startup-smoke/debug/
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   required-checks:
     name: AX Code required checks
@@ -624,6 +583,7 @@ jobs:
         checks,
         deterministic,
         runtime-contract,
+        integration,
         windows-snapshot,
         tui-node26-smoke,
       ]
@@ -642,6 +602,7 @@ jobs:
           CI_CHECKS: ${{ needs.checks.result }}
           CI_DETERMINISTIC: ${{ needs.deterministic.result }}
           CI_RUNTIME: ${{ needs.runtime-contract.result }}
+          CI_INTEGRATION: ${{ needs.integration.result }}
           CI_WINDOWS: ${{ needs.windows-snapshot.result }}
           CI_TUI: ${{ needs.tui-node26-smoke.result }}
           CI_WASM: ${{ needs.diff-wasm.result }}

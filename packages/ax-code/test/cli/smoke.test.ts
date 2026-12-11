@@ -22,11 +22,8 @@ const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
 // with cwd set to a tmpdir would not find it. Pin it so child processes inherit.
 process.env.TSX_TSCONFIG_PATH = path.join(ROOT, "tsconfig.json")
 
-// Launch the real CLI from source under Node exactly as `pnpm dev`/`cli` do:
-// the Node entry is src/index-node-tui.ts (src/index.ts imports the Bun-only
-// ax-tui/solid/preload). tsx strips TS; the solid loader transforms JSX;
-// --experimental-ffi enables AX Code TUI's node:ffi backend. (`bun run src/index.ts`
-// no longer applies — `node run` is not a thing.)
+// Use the Node entry point and the same TypeScript, Solid, and FFI loader
+// options as the source launcher.
 function cmd(...args: string[]) {
   return [
     process.execPath,
@@ -337,26 +334,27 @@ describe("cli smoke", () => {
     expect(text).toContain("Session not found: session_missing")
   }, 20000)
 
-  test("session graph commands report missing sessions without stack traces", async () => {
-    await using tmp = await tmpdir({ git: true })
-
-    for (const args of [
-      ["session", "rollback", "ses_missing"],
-      ["session", "compare", "ses_missing_a", "ses_missing_b"],
-      ["session", "branch", "ses_missing"],
-    ]) {
-      const out = await Process.run(cmd(...args), {
+  test.each([
+    { command: "rollback", sessions: ["ses_missing"] },
+    { command: "compare", sessions: ["ses_missing_a", "ses_missing_b"] },
+    { command: "branch", sessions: ["ses_missing"] },
+  ])(
+    "session $command reports a missing session without a stack trace",
+    async ({ command, sessions }) => {
+      await using tmp = await tmpdir({ git: true })
+      const out = await Process.run(cmd("session", command, ...sessions), {
         cwd: tmp.path,
         nothrow: true,
       })
 
       const text = stripAnsi((out.stdout.toString() + out.stderr.toString()).trim())
       expect(out.code).toBe(1)
-      expect(text).toContain(`Session not found: ${args[2]}`)
+      expect(text).toContain(`Session not found: ${sessions[0]}`)
       expect(text).not.toContain("NotFoundError")
       expect(text).not.toContain(" at ")
-    }
-  }, 20000)
+    },
+    20_000,
+  )
 
   test("skips malformed sessions in cli session list", async () => {
     await using tmp = await tmpdir({ git: true })

@@ -4,9 +4,13 @@ import { scan } from "./fs-compat"
 export const root = path.join(import.meta.dirname, "..")
 
 const live = new Set([
+  "test/browser-workflow/workbench-live.test.ts",
+  "test/browser-workflow/workflow-live.test.ts",
   "test/session/structured-output-integration.test.ts",
   "test/computer-e2e/agent-e2e.live.test.ts",
+  "test/mcp/webmcp-interact-live.test.ts",
   "test/mcp/webmcp-live.test.ts",
+  "test/mcp/webmcp-read-extensions-live.test.ts",
 ])
 
 const e2e = new Set([
@@ -14,22 +18,12 @@ const e2e = new Set([
   "test/control-plane/session-proxy-middleware.test.ts",
   "test/control-plane/workspace-sync.test.ts",
   "test/control-plane/workspace-server-sse.test.ts",
-  // Bash tool tests spawn real child processes via child_process.spawn. They
-  // were moved here in May 2026 after Linux CI failures (exit null, empty
-  // stdout) — later root-caused to `mock.module("child_process")` in
-  // test/session/prompt-shell-command.test.ts leaking across files in the
-  // shared `bun test` process, not a BashTool/Bun spawn bug. The vitest
-  // migration removed that mock (vi.mock is file-scoped and the forks pool
-  // isolates files), so the original cause is gone. Kept in e2e pending
-  // re-validation on Linux CI before returning to deterministic.
+  // The local e2e group includes real-shell tests. CI runs these once in
+  // runtime-contract with retries disabled.
   "test/tool/bash.test.ts",
   "test/tool/bash-background.test.ts",
   "test/tool/bash-process-cleanup-native.test.ts",
-  // Same real-spawn rationale as bash.test.ts: exercises BashTool.execute end
-  // to end (deny path, benign run, and the existing destructive ask flow).
   "test/tool/bash-strict-mode.test.ts",
-  // Needs process isolation: mock.module leaks across files in one Bun process.
-  "test/code-intelligence/query-native-dispatch.test.ts",
   "test/mcp/headers.test.ts",
   "test/mcp/loopback.test.ts",
   "test/mcp/oauth-callback.test.ts",
@@ -72,6 +66,11 @@ const runtimeContract = new Set([
   "test/plugin/auth-override.test.ts",
   "test/session/prompt-tools.test.ts",
   "test/cli/run-request-error.test.ts",
+  "test/script/node-launcher.test.ts",
+  "test/script/source-launcher.test.ts",
+  "test/tuimcp/controller.test.ts",
+  "test/tuimcp/endpoint.test.ts",
+  "test/tuimcp/mcp.test.ts",
   "test/util/filesystem.test.ts",
   "test/tool/registry-profile.test.ts",
   "test/session/steering.test.ts",
@@ -126,9 +125,7 @@ const tuiRenderer = new Set([
   "test/script/workspace-metadata.test.ts",
 ])
 
-// Heavy or timing-sensitive integration files that are intentionally excluded
-// from the default and deterministic groups. They are not part of the recovery
-// group either; run them directly when working on their subsystem.
+// Heavy or timing-sensitive suites run in a separate advisory CI lane.
 const quarantined = new Set([
   "test/lsp/call-hierarchy.test.ts",
   "test/lsp/envelope-coverage.test.ts",
@@ -140,8 +137,8 @@ const quarantined = new Set([
 
 export const defaultExcludedTests = [...live, ...e2e, ...recovery, ...quarantined]
 
-// Every offline test must have an automated lane. Integration contains the
-// e2e files not already exercised by the stricter runtime-contract lane.
+// Each offline file has one primary Linux lane. Local groups and platform
+// qualification can exercise the same file under different conditions.
 export const ciGroups = ["deterministic", "runtime-contract", "integration", "quarantine"] as const
 
 export async function list() {
@@ -158,7 +155,10 @@ export function pick(all: string[], name: string) {
   if (name === "e2e") return all.filter((file) => e2e.has(file))
   if (name === "recovery") return all.filter((file) => recovery.has(file))
   if (name === "tui-renderer") return all.filter((file) => tuiRenderer.has(file))
-  if (name === "deterministic") return all.filter((file) => !live.has(file) && !e2e.has(file) && !quarantined.has(file))
+  if (name === "deterministic")
+    return all.filter(
+      (file) => !live.has(file) && !e2e.has(file) && !runtimeContract.has(file) && !quarantined.has(file),
+    )
   if (name === "unit")
     return all.filter((file) => !live.has(file) && !e2e.has(file) && !recovery.has(file) && !quarantined.has(file))
   throw new Error(`Unknown test group: ${name}`)
@@ -168,7 +168,14 @@ export function check(all: string[]) {
   const known = [...new Set([...defaultExcludedTests, ...tuiRenderer, ...runtimeContract])]
   const miss = known.filter((file) => !all.includes(file))
   if (miss.length) throw new Error(`Missing grouped tests:\n${miss.join("\n")}`)
-  const covered = new Set([...ciGroups.flatMap((group) => pick(all, group)), ...pick(all, "live")])
+  const covered = new Map<string, string>()
+  for (const group of [...ciGroups, "live"]) {
+    for (const file of pick(all, group)) {
+      const earlier = covered.get(file)
+      if (earlier) throw new Error(`Multiple primary test groups for ${file}: ${earlier}, ${group}`)
+      covered.set(file, group)
+    }
+  }
   const uncovered = all.filter((file) => !covered.has(file))
   if (uncovered.length) throw new Error(`Tests without a CI lane:\n${uncovered.join("\n")}`)
 }

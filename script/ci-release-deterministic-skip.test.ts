@@ -4,6 +4,7 @@ import {
   DETERMINISTIC_SHARD_NAMES,
   deterministicSuiteAlreadyPassed,
   parseCheckRunTsv,
+  runtimeContractAlreadyPassed,
   type CheckRun,
 } from "./ci-release-deterministic-skip"
 
@@ -59,4 +60,23 @@ test("ignores unrelated checks and blank lines", () => {
     ].join("\n"),
   )
   expect(deterministicSuiteAlreadyPassed(parsed)).toBe(true)
+})
+
+test("requires independent runtime-contract evidence for the release", () => {
+  const passed: CheckRun = {
+    name: "runtime-contract",
+    status: "completed",
+    conclusion: "success",
+    completedAt: "2026-09-30T20:12:00Z",
+  }
+  expect(runtimeContractAlreadyPassed(green())).toBe(false)
+  expect(runtimeContractAlreadyPassed([passed])).toBe(true)
+  expect(deterministicSuiteAlreadyPassed([passed])).toBe(false)
+  expect(runtimeContractAlreadyPassed([passed, { ...passed, status: "queued", completedAt: "" }])).toBe(false)
+  expect(
+    runtimeContractAlreadyPassed([
+      passed,
+      { ...passed, status: "in_progress", conclusion: "", completedAt: "2026-09-30T20:13:00Z" },
+    ]),
+  ).toBe(false)
 })

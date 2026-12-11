@@ -76,6 +76,8 @@ for the packaged-runtime launcher and its SDK prerequisite.
 For one core test file, run
 `AX_TEST_FILES=test/path/example.test.ts pnpm --dir packages/ax-code exec vitest run`.
 Run tests in their owning package, or use `pnpm run test:scripts` for repository scripts.
+Changes to runtime contracts or process, server, or PTY integration also need the corresponding
+`test:ci -- runtime-contract` or `test:ci -- integration` suite from `packages/ax-code`.
 
 ## Files kept locally
 

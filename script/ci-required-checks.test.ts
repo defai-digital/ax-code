@@ -8,6 +8,7 @@ const green = {
   CI_CHECKS: "success",
   CI_DETERMINISTIC: "success",
   CI_RUNTIME: "success",
+  CI_INTEGRATION: "success",
   CI_WINDOWS: "success",
   CI_TUI: "success",
   CI_WASM: "success",
@@ -20,7 +21,17 @@ describe("required CI results", () => {
     expect(requiredCheckFailures(green)).toEqual([])
     expect(requiredCheckFailures({ ...green, CI_NATIVE_REQUIRED: "false", CI_NATIVE: "skipped" })).toEqual([])
   })
-  for (const name of ["PLAN", "CHECKS", "DETERMINISTIC", "RUNTIME", "WINDOWS", "TUI", "WASM", "NATIVE"]) {
+  for (const name of [
+    "PLAN",
+    "CHECKS",
+    "DETERMINISTIC",
+    "RUNTIME",
+    "INTEGRATION",
+    "WINDOWS",
+    "TUI",
+    "WASM",
+    "NATIVE",
+  ]) {
     test.each(["failure", "cancelled", "skipped", "", undefined])(`rejects ${name} result %s`, (status) => {
       expect(requiredCheckFailures({ ...green, [`CI_${name}`]: status }).length).toBeGreaterThan(0)
     })
@@ -37,7 +48,13 @@ describe("required CI results", () => {
         "packages/ax-agent-runtime/src/index.ts",
         "packages/ax-wiki/src/index.ts",
         "packages/ax-code-diff-wasm/src/client.ts",
+        "packages/ax-code-fs-native/index.js",
+        "packages/ax-code-index-core/index.js",
+        "packages/ax-code-daemon/index.js",
+        "packages/ax-computer/src/index.ts",
+        "packages/akitty-sdk/package.json",
         ".github/actions/setup-ax-code-toolchain/action.yml",
+        ".npmrc",
         "patches/example.patch",
         "tools/example.ts",
         "tsconfig.json",
@@ -58,6 +75,7 @@ describe("required CI results", () => {
       "checks",
       "deterministic",
       "runtime-contract",
+      "integration",
       "windows-snapshot",
       "tui-node26-smoke",
       "diff-wasm",
@@ -77,6 +95,7 @@ describe("required CI results", () => {
     expect(probe).toBeGreaterThan(build)
     expect(tests).toBeGreaterThan(probe)
     expect(lane).toContain("ripgrep build-essential python3")
+    expect(lane).not.toContain("continue-on-error:")
     expect(lane).toContain("if-no-files-found: error")
   })
 })

@@ -26,17 +26,26 @@ export function parseCheckRunTsv(text: string): CheckRun[] {
   return runs
 }
 
-// Release validate re-runs the full deterministic suite on one machine.
-// Skip that only when every shard's latest check on this SHA succeeded.
+function latestCheckPassed(runs: readonly CheckRun[], name: string): boolean {
+  const matching = runs.filter((run) => run.name === name)
+  // A queued attempt may have no start time. It cannot establish success or
+  // be reliably ordered ahead of an earlier result.
+  if (matching.some((run) => run.completedAt === "")) return false
+  const latestAt = matching.reduce((max, run) => (run.completedAt > max ? run.completedAt : max), "")
+  return (
+    latestAt !== "" &&
+    matching
+      .filter((run) => run.completedAt === latestAt)
+      .every((run) => run.status === "completed" && run.conclusion === "success")
+  )
+}
+
 export function deterministicSuiteAlreadyPassed(runs: readonly CheckRun[]): boolean {
-  for (const name of DETERMINISTIC_SHARD_NAMES) {
-    const matching = runs.filter((run) => run.name === name)
-    if (matching.length === 0) return false
-    const latestAt = matching.reduce((max, run) => (run.completedAt > max ? run.completedAt : max), "")
-    const latest = matching.filter((run) => run.completedAt === latestAt)
-    if (!latest.every((run) => run.status === "completed" && run.conclusion === "success")) return false
-  }
-  return true
+  return DETERMINISTIC_SHARD_NAMES.every((name) => latestCheckPassed(runs, name))
+}
+
+export function runtimeContractAlreadyPassed(runs: readonly CheckRun[]): boolean {
+  return latestCheckPassed(runs, "runtime-contract")
 }
 
 async function readStdin() {
@@ -47,7 +56,9 @@ async function readStdin() {
 
 async function main() {
   const text = process.argv.length > 2 ? process.argv.slice(2).join("\n") : await readStdin()
-  process.exitCode = deterministicSuiteAlreadyPassed(parseCheckRunTsv(text)) ? 0 : 1
+  const runs = parseCheckRunTsv(text)
+  console.log(`skip_deterministic=${deterministicSuiteAlreadyPassed(runs)}`)
+  console.log(`skip_runtime=${runtimeContractAlreadyPassed(runs)}`)
 }
 
 if (process.argv[1] && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1])) {

@@ -45,8 +45,13 @@ AX_TEST_FILES=test/session/foo.test.ts pnpm exec vitest run
 - `test:unit` runs fast local unit coverage.
 - `test:recovery` targets malformed persistence, resume, and storage self-heal paths.
 - `test:e2e` covers real CLI and control-plane flows.
-- `test:deterministic` runs the non-live CI lane.
-- `test:live` is reserved for provider-backed live tests.
+- `test:deterministic` runs the main offline CI suite. Use `test:ci -- runtime-contract` for
+  no-retry runtime contracts and `test:ci -- integration` for the offline process, server,
+  and PTY suite. Each offline test file has one primary Linux lane.
+- `test:live` runs explicitly configured provider, browser, or computer-use tests locally.
+  For structured output, set `AX_TEST_ANTHROPIC_API_KEY` and `AX_TEST_ANTHROPIC_MODEL`.
+  For Chromium tests, set `AX_TEST_WEBMCP_CHROME` to the browser executable.
+  The command exits unsuccessfully if all live tests skip.
 - `test:risk` writes the current risk-family summary to `.internal/reports/testing/`.
 - `test:ci -- deterministic --coverage` writes JUnit, LCOV, machine-readable, and markdown reports to `.internal/reports/testing/`.
 

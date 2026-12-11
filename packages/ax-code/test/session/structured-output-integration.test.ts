@@ -1,16 +1,24 @@
-import { describe, expect, test } from "vitest"
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import path from "path"
 import { Session } from "../../src/session"
 import { SessionPrompt } from "../../src/session/prompt"
 import { Log } from "../../src/util/log"
 import { Instance } from "../../src/project/instance"
-import { MessageV2 } from "../../src/session/message-v2"
+import { ModelID, ProviderID } from "../../src/provider/schema"
 
 const projectRoot = path.join(__dirname, "../..")
 Log.init({ print: false })
 
-// Skip tests if no API key is available
-const hasApiKey = !!process.env.ANTHROPIC_API_KEY
+const apiKey = process.env.AX_TEST_ANTHROPIC_API_KEY
+const modelID = process.env.AX_TEST_ANTHROPIC_MODEL
+const configured = Boolean(apiKey && modelID)
+
+function promptAnthropic(input: SessionPrompt.PromptInput) {
+  return SessionPrompt.prompt({
+    ...input,
+    model: { providerID: ProviderID.make("anthropic"), modelID: ModelID.make(modelID!) },
+  })
+}
 
 // Helper to run test within Instance context
 async function withInstance<T>(fn: () => Promise<T>): Promise<T> {
@@ -21,13 +29,20 @@ async function withInstance<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 describe("StructuredOutput Integration", () => {
-  test.skipIf(!hasApiKey)(
+  beforeAll(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", apiKey)
+  })
+  afterAll(() => {
+    vi.unstubAllEnvs()
+  })
+
+  test.skipIf(!configured)(
     "produces structured output with simple schema",
     async () => {
       await withInstance(async () => {
         const session = await Session.create({ title: "Structured Output Test" })
 
-        const result = await SessionPrompt.prompt({
+        const result = await promptAnthropic({
           sessionID: session.id,
           parts: [
             {
@@ -69,13 +84,13 @@ describe("StructuredOutput Integration", () => {
     60000,
   )
 
-  test.skipIf(!hasApiKey)(
+  test.skipIf(!configured)(
     "produces structured output with nested objects",
     async () => {
       await withInstance(async () => {
         const session = await Session.create({ title: "Nested Schema Test" })
 
-        const result = await SessionPrompt.prompt({
+        const result = await promptAnthropic({
           sessionID: session.id,
           parts: [
             {
@@ -132,13 +147,13 @@ describe("StructuredOutput Integration", () => {
     60000,
   )
 
-  test.skipIf(!hasApiKey)(
+  test.skipIf(!configured)(
     "works with text outputFormat (default)",
     async () => {
       await withInstance(async () => {
         const session = await Session.create({ title: "Text Output Test" })
 
-        const result = await SessionPrompt.prompt({
+        const result = await promptAnthropic({
           sessionID: session.id,
           parts: [
             {
@@ -168,13 +183,13 @@ describe("StructuredOutput Integration", () => {
     60000,
   )
 
-  test.skipIf(!hasApiKey)(
+  test.skipIf(!configured)(
     "stores outputFormat on user message",
     async () => {
       await withInstance(async () => {
         const session = await Session.create({ title: "OutputFormat Storage Test" })
 
-        await SessionPrompt.prompt({
+        await promptAnthropic({
           sessionID: session.id,
           parts: [
             {
@@ -215,19 +230,4 @@ describe("StructuredOutput Integration", () => {
     },
     60000,
   )
-
-  test("unit test: StructuredOutputError is properly structured", () => {
-    const error = new MessageV2.StructuredOutputError({
-      message: "Failed to produce valid structured output after 3 attempts",
-      retries: 3,
-    })
-
-    expect(error.name).toBe("StructuredOutputError")
-    expect(error.data.message).toContain("3 attempts")
-    expect(error.data.retries).toBe(3)
-
-    const obj = error.toObject()
-    expect(obj.name).toBe("StructuredOutputError")
-    expect(obj.data.retries).toBe(3)
-  })
 })
