@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream"
 import type { ChildProcess } from "child_process"
 import { BackgroundShell } from "../../src/tool/bash-background"
 import { Shell } from "../../src/shell/shell"
+import { ProcessRegistry } from "../../src/runtime/process-registry"
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -96,6 +97,35 @@ describe("BackgroundShell registry", () => {
 
     expect(await killed).toMatchObject({ status: "killed", outputStatus: "complete" })
     expect(BackgroundShell.read(info.id, sessionID)?.output).toBe("shutdown output\n")
+  })
+
+  test("concurrent kill requests share a termination attempt and keep a still-running shell registered", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    vi.spyOn(ProcessRegistry, "register").mockResolvedValue(undefined)
+    vi.spyOn(ProcessRegistry, "unregister").mockResolvedValue(undefined)
+    const killTree = vi.spyOn(Shell, "killTree").mockResolvedValue(undefined)
+    const proc = Object.assign(fakeProc(), { pid: 123 })
+    const sessionID = "ses_bg_kill_no_exit"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+
+    try {
+      const kills = Promise.allSettled([
+        BackgroundShell.kill(info.id, sessionID),
+        BackgroundShell.kill(info.id, sessionID),
+      ])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await kills).toEqual([
+        { status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("did not exit") }) },
+        { status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("did not exit") }) },
+      ])
+      expect(killTree).toHaveBeenCalledTimes(1)
+      expect(BackgroundShell.get(info.id, sessionID)).toMatchObject({ status: "running", outputStatus: "complete" })
+    } finally {
+      Object.assign(proc, { exitCode: 0 })
+      proc.emit("exit", 0, null)
+      proc.emit("close", 0, null)
+    }
+    expect(BackgroundShell.get(info.id, sessionID)?.status).toBe("completed")
   })
 
   test.each(["completion", "incremental read"] as const)(

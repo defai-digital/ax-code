@@ -66,6 +66,7 @@ export namespace BackgroundShell {
     spool: BackgroundOutputSpool
     exited: boolean
     killRequested: boolean
+    killPending?: Promise<void>
     onExited?: () => void
     observers: Set<Observer>
     observerBacklog: Array<{ stream: OutputStream; text: string }>
@@ -654,8 +655,18 @@ export namespace BackgroundShell {
     if (!entry) return undefined
     if (sessionID !== undefined && entry.sessionID !== sessionID) return undefined
     if (entry.status === "running") {
-      entry.killRequested = true
-      const proc = entry.proc!
+      entry.killPending ??= terminate(entry).finally(() => {
+        entry.killPending = undefined
+      })
+      await entry.killPending
+    }
+    return toInfo(entry)
+  }
+
+  async function terminate(entry: Entry) {
+    entry.killRequested = true
+    const proc = entry.proc!
+    try {
       await Shell.killTree(proc, { exited: () => entry.exited })
       if (entry.status === "running" && (proc.pid || entry.exited)) {
         await new Promise<void>((resolve) => {
@@ -667,17 +678,23 @@ export namespace BackgroundShell {
           const timer = setTimeout(done, BASH_PIPE_DRAIN_MS)
           proc.once("close", done)
         })
-        if (entry.status === "running") entry.spool.markDropped()
+        if (entry.status === "running") {
+          if (!entry.exited)
+            throw new Error(`Background shell "${entry.id}" did not exit after termination was requested.`)
+          entry.spool.markDropped()
+        }
       }
       finish(entry, "killed", proc.exitCode)
+    } finally {
+      if (entry.status === "running") entry.killRequested = false
     }
-    return toInfo(entry)
   }
 
   /** Kill and forget every shell belonging to a session (used on session removal). */
   export async function killForSession(sessionID: string): Promise<void> {
     for (const entry of [...shells.values()]) {
       if (entry.sessionID !== sessionID) continue
+      if (entry.killPending) await entry.killPending.catch(() => undefined)
       if (entry.status === "running") {
         entry.killRequested = true
         const proc = entry.proc!
