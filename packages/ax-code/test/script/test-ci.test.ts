@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import path from "path"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
+import { pathToFileURL } from "node:url"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "../fixture/fixture"
 import {
@@ -29,6 +30,33 @@ describe("script.test-ci", () => {
     expect(resolveRunExitCode(0, { tests: 2, skipped: 0, failures: 1, ignored: 0 })).toBe(1)
     expect(resolveRunExitCode(1, { tests: 2, skipped: 0, failures: 0, ignored: 0 })).toBe(1)
     expect(resolveRunExitCode(0, { tests: 2, skipped: 1, failures: 0, ignored: 0 })).toBe(0)
+  })
+
+  test("a process that exits without writing JUnit cannot reuse a passing report", async () => {
+    await using tmp = await tmpdir()
+    const preload = path.join(tmp.path, "exit-before-vitest.mjs")
+    await writeFile(
+      preload,
+      'import { basename } from "node:path"\nif (basename(process.argv[1] ?? "") === "vitest.mjs") process.exit(0)\n',
+    )
+    await writeFile(
+      path.join(tmp.path, "runtime-contract-1.xml"),
+      '<testsuite tests="1" failures="0" errors="0"><testcase name="old result" /></testsuite>',
+    )
+
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "script/test-ci.ts", "runtime-contract", "--rerun-on-fail", "0", "--dir", tmp.path],
+      {
+        encoding: "utf8",
+        env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` },
+      },
+    )
+
+    expect(result.error).toBeUndefined()
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1)
+    const receipt = JSON.parse(await readFile(path.join(tmp.path, "runtime-contract-1.result.json"), "utf8"))
+    expect(receipt).toMatchObject({ code: 0, resultCode: 1, stats: { tests: 0 } })
   })
   test("never reruns integration contracts even when a caller requests retries", () => {
     expect(resolveRerunOnFail({ group: "integration", flagValue: "2", githubActions: "true" })).toBe(0)
@@ -226,11 +254,13 @@ describe("script.test-ci", () => {
       ].join("\n"),
     )
 
-    const result = await parseJUnit(junit, "All fibers interrupted without error")
+    const result = await parseJUnit(junit)
 
     expect(result.tests).toBe(1)
     expect(result.failures).toBe(0)
     expect(result.ignored).toBe(1)
+    expect(resolveRunExitCode(1, result)).toBe(0)
+    expect(resolveRunExitCode(137, result)).toBe(137)
   })
 
   test("falls back to testcase count when junit root tests attr is missing", async () => {
@@ -269,33 +299,30 @@ describe("script.test-ci", () => {
       ].join("\n"),
     )
 
-    const result = await parseJUnit(junit, "boom")
+    const result = await parseJUnit(junit)
 
     expect(result.tests).toBe(1)
     expect(result.failures).toBe(1)
     expect(result.ignored).toBe(0)
   })
 
-  test("does not ignore a shard whose junit has no error entries", async () => {
+  test.each([0, 1])("does not excuse an exit with errors=%i and no JUnit error elements", async (errors) => {
     await using tmp = await tmpdir()
     const junit = path.join(tmp.path, "report.xml")
     await writeFile(
       junit,
       [
-        `<testsuite tests="1" failures="0" errors="0" skipped="0" time="0.50">`,
+        `<testsuite tests="1" failures="0" errors="${errors}">`,
         `<testcase classname="x" name="ok">`,
+        `<system-out>All fibers interrupted without error</system-out>`,
         `</testcase>`,
         `</testsuite>`,
       ].join("\n"),
     )
 
-    // The harmless-fiber phrase in captured output must not manufacture an
-    // "ignored" error when the JUnit recorded none. Otherwise run() maps a
-    // nonzero process exit with zero test failures to success, hiding a real
-    // shard crash from CI.
-    const result = await parseJUnit(junit, "All fibers interrupted without error")
-
-    expect(result.ignored).toBe(0)
+    const result = await parseJUnit(junit)
+    expect(result).toMatchObject({ failures: errors, ignored: 0 })
+    expect(resolveRunExitCode(1, result)).toBe(1)
   })
 
   test("renders one-run summary output without rerun sections", () => {

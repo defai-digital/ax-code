@@ -172,12 +172,11 @@ function attrs(text: string) {
   return Object.fromEntries(Array.from(text.matchAll(/(\w+)="([^"]*)"/g)).map((part) => [part[1], part[2]]))
 }
 
-export async function parseJUnit(file: string, output = "") {
+export async function parseJUnit(file: string) {
   if (!existsSync(file)) {
     return { tests: 0, failures: 0, skipped: 0, time: 0, ignored: 0 }
   }
   const text = await fs.readFile(file, "utf8")
-  const combinedText = `${text}\n${output}`
   const rootTag = text.match(/<(testsuites|testsuite)\s+([^>]+)>/)
   const data = rootTag ? attrs(rootTag[2] ?? "") : {}
   const tests = Number.parseInt(data.tests ?? "") || text.match(/<testcase\b/g)?.length || 0
@@ -188,10 +187,7 @@ export async function parseJUnit(file: string, output = "") {
   const skipped = Number.parseInt(data.skipped ?? "") || (text.match(/<skipped\b/g)?.length ?? 0)
   const time = Number.parseFloat(data.time ?? "") || 0
   const ignored =
-    failureCount === 0 &&
-    errorCount === 1 &&
-    combinedText.includes(harmlessEffectInterrupt) &&
-    errorTags.every((tag) => tag.includes(harmlessEffectInterrupt))
+    failureCount === 0 && errorCount === 1 && errorTags.length === 1 && errorTags[0]?.includes(harmlessEffectInterrupt)
       ? 1
       : 0
   return { tests, failures: Math.max(0, failures - ignored), skipped, time, ignored }
@@ -204,7 +200,7 @@ export function resolveRunExitCode(
   // Missing reports, empty collections, and entirely skipped suites provide no
   // executed-test evidence, even if the child happens to exit successfully.
   if (stats.tests <= stats.skipped || stats.failures > 0) return code || 1
-  return code !== 0 && stats.ignored > 0 ? 0 : code
+  return code === 1 && stats.ignored > 0 ? 0 : code
 }
 
 // Mirror a child stream to a writer while capturing its text.
@@ -259,6 +255,8 @@ async function run(
       `--coverage.reportsDirectory=${shardCoverage?.reportsDirectory ?? coverageDir}`,
     )
   }
+  // An early exit must never inherit test evidence from a previous run.
+  await fs.rm(file, { force: true })
   const started = Date.now()
   const label = `${group} run ${run}${shard ? ` shard ${shard}` : ""}`
   console.log(`Starting ${label}: ${files.length} test files`)
@@ -275,8 +273,8 @@ async function run(
       proc.on("error", (error) => resolve({ code: 1, error: error.message }))
     }),
   ])
-  const stats = await parseJUnit(file, `${stdout}\n${stderr}`)
-  const resultCode = resolveRunExitCode(exit.code, stats)
+  const stats = await parseJUnit(file)
+  const resultCode = exit.signal || exit.error ? exit.code : resolveRunExitCode(exit.code, stats)
   const durationMs = Date.now() - started
   const prefix = file.replace(/\.xml$/, "")
   await fs.writeFile(`${prefix}.stdout.log`, stdout)
