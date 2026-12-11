@@ -2,6 +2,7 @@ import type { ChildProcess } from "child_process"
 import { StringDecoder } from "string_decoder"
 import { BackgroundOutputSpool } from "./background-output-spool"
 import { safeUtf8PrefixLength } from "./bash-helpers"
+import { closeBashPipesAfterDrain } from "./bash-process-cleanup"
 import { Log } from "../util/log"
 import { Shell } from "@/shell/shell"
 import { Bus } from "@/bus"
@@ -226,6 +227,7 @@ export namespace BackgroundShell {
     // the boundary. StringDecoder buffers the partial sequence instead.
     const stdoutDecoder = input.outputDecoders?.stdout ?? new StringDecoder("utf8")
     const stderrDecoder = input.outputDecoders?.stderr ?? new StringDecoder("utf8")
+    let outputDrainTimedOut = false
     proc.stdout?.on("data", (chunk: Buffer) => appendText("stdout", stdoutDecoder.write(chunk)))
     proc.stderr?.on("data", (chunk: Buffer) => appendText("stderr", stderrDecoder.write(chunk)))
 
@@ -239,18 +241,17 @@ export namespace BackgroundShell {
 
     proc.once("exit", () => {
       entry.exited = true
-      // Grandchildren spawned by the command inherit the pipe FDs and can
-      // hold 'close' open indefinitely; destroy after one I/O cycle so the
-      // streams drain, mirroring the foreground bash path.
-      setImmediate(() => {
-        proc.stdout?.destroy()
-        proc.stderr?.destroy()
+      closeBashPipesAfterDrain(proc, () => {
+        outputDrainTimedOut = true
+        entry.spool.markDropped()
       })
     })
 
     proc.once("close", () => {
-      appendText("stdout", stdoutDecoder.end())
-      appendText("stderr", stderrDecoder.end())
+      if (!outputDrainTimedOut) {
+        appendText("stdout", stdoutDecoder.end())
+        appendText("stderr", stderrDecoder.end())
+      }
       const status = entry.killRequested ? "killed" : proc.exitCode === 0 ? "completed" : "failed"
       finish(entry, status, proc.exitCode)
       // Best-effort UX: the close event can fire outside the Instance async

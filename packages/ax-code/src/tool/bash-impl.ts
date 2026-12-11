@@ -50,7 +50,7 @@ import { denyDestructiveInOpsStrict } from "./bash-strict"
 import { assertValidationPipeline } from "./bash-validation-pipeline"
 import { detectSandboxDenial } from "./bash-sandbox-escalation"
 import { BackgroundShell } from "./bash-background"
-import { signalBashProcessTree } from "./bash-process-cleanup"
+import { closeBashPipesAfterDrain, signalBashProcessTree } from "./bash-process-cleanup"
 import { withCommandAlias } from "./bash-input"
 import { normalizeToWorkspacePath, resolveToolFilePath } from "./file-path"
 import { estimateAutonomousLineDelta } from "./file-content"
@@ -2004,6 +2004,7 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
 
         let adoptedInfo: BackgroundShell.Info | undefined
         let procExitCode: number | null = null
+        let outputDrainTimedOut = false
 
         await new Promise<void>((resolve, reject) => {
           const detachForeground = () => {
@@ -2023,22 +2024,15 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
           const onExit = () => {
             exited = true
             procExitCode = proc.exitCode
-            // Background processes spawned by the command (e.g. `cmd &`) inherit
-            // the pipe FDs and keep them open, so the 'close' event never fires.
-            // Destroy the streams after one I/O cycle — giving Node.js a chance
-            // to drain any data already in the kernel buffer — then 'close' fires
-            // regardless of what background processes are still running.
-            setImmediate(() => {
-              proc.stdout?.destroy()
-              proc.stderr?.destroy()
+            closeBashPipesAfterDrain(proc, () => {
+              outputDrainTimedOut = true
             })
           }
 
           const onClose = () => {
             cleanup()
-            // Flush tails only when output was retained in full. A hard-cap
-            // cutoff discards pending bytes instead of adding replacement text.
-            if (!truncated) output += stdoutDecoder.end() + stderrDecoder.end()
+            // Cutoffs discard partial UTF-8 sequences at the end of a pipe.
+            if (!truncated && !outputDrainTimedOut) output += stdoutDecoder.end() + stderrDecoder.end()
             resolve()
           }
 
@@ -2129,6 +2123,10 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
 
         if (aborted) {
           resultMetadata.push("User aborted the command")
+        }
+
+        if (outputDrainTimedOut) {
+          resultMetadata.push("Output is incomplete because a pipe remained open after the command exited")
         }
 
         if (resultMetadata.length > 0) {

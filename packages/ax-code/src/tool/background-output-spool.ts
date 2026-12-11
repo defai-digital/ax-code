@@ -75,9 +75,9 @@ export class BackgroundOutputSpool {
     }
   }
 
-  private markDropped() {
+  markDropped() {
     this.dropped = true
-    this.integrity = "dropped"
+    if (this.integrity === "complete") this.integrity = "dropped"
   }
 
   private fail() {

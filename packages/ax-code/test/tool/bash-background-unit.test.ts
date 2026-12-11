@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import fs from "node:fs"
 import { EventEmitter } from "events"
+import { PassThrough } from "node:stream"
 import type { ChildProcess } from "child_process"
 import { BackgroundShell } from "../../src/tool/bash-background"
 
@@ -55,6 +56,47 @@ describe("BackgroundShell registry", () => {
     const second = await pending
     expect(second?.output).toContain("second")
     expect(second?.output).not.toContain("first")
+  })
+
+  test("drains stdout that arrives after the child exit event", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setImmediate", "clearImmediate"] })
+    const stdout = new PassThrough()
+    const proc = Object.assign(fakeProc(), { stdout, stderr: null, exitCode: 0 })
+    const sessionID = "ses_bg_drain"
+    const info = BackgroundShell.register({ sessionID, command: "echo complete", description: "fake", proc })
+
+    proc.emit("exit", 0, null)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(stdout.destroyed).toBe(false)
+    stdout.end("complete\n")
+    proc.emit("close", 0, null)
+
+    expect(BackgroundShell.read(info.id, sessionID)).toMatchObject({
+      info: { status: "completed", outputStatus: "complete" },
+      output: "complete\n",
+      dropped: false,
+    })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test("reports incomplete output if a descendant holds the pipe open", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setImmediate", "clearImmediate"] })
+    const stdout = new PassThrough()
+    const proc = Object.assign(fakeProc(), { stdout, stderr: null, exitCode: 0 })
+    const sessionID = "ses_bg_pipe_held"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+    stdout.once("close", () => proc.emit("close", 0, null))
+    stdout.write("captured\n")
+    stdout.write(Buffer.from([0xe2, 0x82]))
+
+    proc.emit("exit", 0, null)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(BackgroundShell.read(info.id, sessionID)).toMatchObject({
+      info: { status: "completed", outputStatus: "dropped" },
+      output: "captured\n",
+      dropped: true,
+    })
   })
 
   test("waitAndRead abort rejects without consuming later output", async () => {
