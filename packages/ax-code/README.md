@@ -93,14 +93,15 @@ Artifacts:
 
 The `ax-code` workflow selects checks for changes to the CLI, its workspace
 dependencies, and shared tooling. It runs typechecking and scans, eight
-deterministic shards, runtime contract tests, and advisory integration and
-quarantine checks. The deterministic jobs upload JUnit and risk reports.
+deterministic shards, runtime contract tests, and offline integration tests.
+The quarantine job is advisory. Test jobs upload their JUnit reports, and the
+SDK and typecheck job uploads the risk inventory.
 V8 coverage is opt-in. To enable it locally, pass `--coverage`; on GitHub Actions
 also set `AX_TEST_COVERAGE=1`.
 
-Manual dispatch can enable the live tests. The separate `ax-code-perf` workflow
-runs benchmark sampling and optional regression gates, then uploads the results
-and any requested baseline.
+Run provider and browser live tests locally with `pnpm test:live`. The separate
+`ax-code-perf` workflow runs benchmark sampling and optional regression gates,
+then uploads the results and any requested baseline.
 
 Local test reports are written under `.internal/reports/testing/`, including JUnit
 files in `.internal/reports/testing/junit/`.
