@@ -316,6 +316,27 @@ describe("scene raster budget", () => {
     expect(nextSceneQuality({ quality: 0.7, ceiling: 1, costMs: SCENE_FRAME_BUDGET_MS })).toBe(0.7)
   })
 
+  test("preserves the aspect ratio of a one-row terminal when scaling the raster", () => {
+    expect(sceneRasterSize(160, 16, 0.5)).toEqual({ width: 80, height: 8 })
+    const writes: string[] = []
+    const player = digitalCodePixelPlayer((data) => writes.push(data), { now: () => 0 })
+    try {
+      player.draw({
+        width: 160,
+        height: 10,
+        columns: 20,
+        rows: 1,
+        direction: "down",
+        style: "castle-day",
+        elapsedMs: 250,
+      })
+      expect(writes[0]).toContain("s=160,v=10,")
+      expect(writes[0]).toContain("c=20,r=1,")
+    } finally {
+      player.dispose()
+    }
+  })
+
   test("the player sends smaller scene rasters when frames run over budget", () => {
     const writes: string[] = []
     let clock = 0
@@ -337,6 +358,38 @@ describe("scene raster budget", () => {
     expect(sizes.at(-1)!).toBeLessThan(640)
     expect(sizes.at(-1)!).toBeGreaterThanOrEqual(640 * SCENE_MIN_QUALITY - 2)
     player.dispose()
+  })
+
+  test("the player can make its first quality adjustment after a slow fade-in", () => {
+    let clock = 0
+    const widths: number[] = []
+    const frameCost = 70
+    const player = digitalCodePixelPlayer(
+      (data) => {
+        const header = /a=T,f=24,o=z,s=(\d+),v=(\d+),/.exec(data)
+        if (header) widths.push(Number(header[1]))
+        clock += frameCost
+      },
+      { now: () => clock, move: CINEMA_STILL },
+    )
+    try {
+      for (let frame = 0; frame < 5; frame++) {
+        player.draw({
+          width: 320,
+          height: 180,
+          columns: 80,
+          rows: 24,
+          direction: "down",
+          style: "castle-day",
+          elapsedMs: clock,
+          durationMs: 3000,
+        })
+      }
+      expect(widths.slice(0, 4)).toEqual([320, 320, 320, 320])
+      expect(widths[4]).toBeLessThan(320)
+    } finally {
+      player.dispose()
+    }
   })
 
   test("a scene drawn without an injected move uses its authored camera", () => {
@@ -454,7 +507,12 @@ test("the raster stops breathing after the fade but still responds to sustained 
   draw(1700, 150)
   draw(1900, 150)
   draw(2100, 30)
-  expect(widths.at(-1)!).toBeLessThan(settled)
+  const reduced = widths.at(-1)!
+  expect(reduced).toBeLessThan(settled)
+  draw(2300, 70)
+  draw(2500, 150)
+  draw(2700, 30)
+  expect(widths.at(-1)).toBe(reduced)
   player.draw({
     width: 400,
     height: 200,
@@ -462,7 +520,7 @@ test("the raster stops breathing after the fade but still responds to sustained 
     rows: 25,
     direction: "down",
     style: "castle-day",
-    elapsedMs: 2200,
+    elapsedMs: 2800,
   })
   expect(widths.at(-1)).toBe(400)
   player.dispose()

@@ -75,8 +75,8 @@ export function createDigitalCodePixels(
   style?: OverlayStyle,
 ) {
   const scale = Math.min(1, DIGITAL_CODE_PIXEL_MAX_WIDTH / width, DIGITAL_CODE_PIXEL_MAX_HEIGHT / height)
-  const w = Math.max(7, Math.floor(width * scale))
-  const h = Math.max(7, Math.floor(height * scale))
+  const w = Math.max(1, Math.floor(width * scale))
+  const h = Math.max(1, Math.floor(height * scale))
   return {
     width: w,
     height: h,
@@ -204,7 +204,7 @@ export function renderDigitalCodePixels(frame: Omit<DigitalCodePixels, "tick"> &
   const gw = Math.ceil(width / BLOOM_DIV)
   const gh = Math.ceil(height / BLOOM_DIV)
   const glow = new Float32Array(gw * gh * 3)
-  // The field fades up over the first second.
+  // The field reaches full brightness after twelve ticks.
   const ignite = Math.min(1, 0.35 + tick / 18)
 
   const splat = (cx: number, cy: number, color: readonly [number, number, number], weight: number) => {
@@ -301,7 +301,7 @@ export function renderDigitalCodePixels(frame: Omit<DigitalCodePixels, "tick"> &
     }
   }
 
-  // Bloom: two box-blur passes (horizontal, vertical) over the quarter-resolution glow buffer.
+  // Two rounds of horizontal and vertical blur soften the quarter-resolution glow.
   const tmp = new Float32Array(glow.length)
   const R = 2
   for (let pass = 0; pass < 4; pass++) {
@@ -395,8 +395,8 @@ export function nextSceneQuality(input: { quality: number; ceiling: number; cost
 
 export function sceneRasterSize(width: number, height: number, quality: number) {
   return {
-    width: Math.max(16, Math.floor((width * quality) / 2) * 2),
-    height: Math.max(16, Math.floor((height * quality) / 2) * 2),
+    width: Math.max(1, Math.floor((width * quality) / 2) * 2),
+    height: Math.max(1, Math.floor((height * quality) / 2) * 2),
   }
 }
 
@@ -440,6 +440,7 @@ export function digitalCodePixelPlayer(
   let quality = 1
   let ceiling = 1
   const costs: number[] = []
+  let hasEstimate = false
   let sceneFrames = 0
   const clear = () => write(kittyDigitalCodeDeleteSequence(id) + kittyDigitalCodeDeleteSequence(id + 1))
   const present = (
@@ -475,22 +476,21 @@ export function digitalCodePixelPlayer(
         qualityDeadline = (input.elapsedMs ?? now() - started) + CINEMA_FADE_IN_MS
         slowFrames = 0
         size = next
-        tick = 0
         ceiling = sceneQualityCeiling(frame.width, frame.height)
         quality = ceiling
         costs.length = 0
+        hasEstimate = false
         sceneFrames = 0
       } else if (!isTextSceneStyle(input.style) && !isFoliageVariant(input.style)) {
         // Scene and foliage styles never render the rain; don't pay per-frame
         // column copies for state nobody reads. Style switches rebuild anyway.
         frame.rain = advanceDigitalCode(frame.rain)
-        tick++
-        frame.tick = tick
       }
       const begin = now()
       const elapsedMs = input.elapsedMs ?? begin - started
       const style = input.style
       if (!isTextSceneStyle(style) && !isFoliageVariant(style)) {
+        frame.tick = tick++
         present(frame, input.columns, input.rows)
         return
       }
@@ -530,16 +530,18 @@ export function digitalCodePixelPlayer(
       // A scene's first frame pays one-time setup (caches, warm-up); it says
       // nothing about steady frame cost, so it never steers the raster.
       if (sceneFrames++ === 0 || coldPainter) return
+      slowFrames = spent > 100 ? slowFrames + 1 : 0
       costs.push(spent)
       if (costs.length > 3) costs.shift()
       if (costs.length < 3) return
       // One GC pause or a late initialization must not permanently blur a shot.
       const cost = [...costs].sort((a, b) => a - b)[1]!
-      // Negotiate during the fade, then keep detail stable for the visible shot.
-      // A sustained severe stall can still reduce quality on slow hardware.
+      // Negotiate during the fade, allowing the first complete estimate even
+      // if slow frames carry it past the fade. Then hold the detail level
+      // unless sustained severe stalls require another reduction.
       // Never grow it again within a playback: this also avoids cache churn.
-      slowFrames = spent > 100 ? slowFrames + 1 : 0
-      if (elapsedMs > qualityDeadline && sceneFrames > 3 && slowFrames < 3) return
+      if (hasEstimate && elapsedMs > qualityDeadline && slowFrames < 3) return
+      hasEstimate = true
       const adjusted = Math.min(quality, nextSceneQuality({ quality, ceiling, costMs: cost }))
       if (adjusted < quality) costs.length = 0 // a smaller raster starts its own cost history
       quality = adjusted
