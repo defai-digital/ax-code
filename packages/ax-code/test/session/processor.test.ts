@@ -474,6 +474,43 @@ describe("session.processor", () => {
     })
   })
 
+  test.each(["completed", "interrupted"] as const)("preserves interleaved text blocks when %s", async (outcome) => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const stream = successfulTextStream()
+        const events = stream.fullStream
+        stream.fullStream = (async function* () {
+          for await (const event of events) {
+            if (event.type === "text-start") {
+              yield { type: "text-start", id: "first" }
+              yield { type: "text-delta", id: "first", text: "First " }
+              yield { type: "text-start", id: "second" }
+              yield { type: "text-delta", id: "second", text: "Second " }
+              yield { type: "text-delta", id: "first", text: "block" }
+              yield { type: "text-delta", id: "second", text: "block" }
+              if (outcome === "interrupted") throw new Error("connection lost")
+              yield { type: "text-end", id: "second" }
+              yield { type: "text-end", id: "first" }
+            } else if (event.type !== "text-delta" && event.type !== "text-end") {
+              yield event
+            }
+          }
+        })()
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({ stream: async () => stream }),
+        )
+        expect(await processor.process(streamInput)).toBe(outcome === "completed" ? "continue" : "stop")
+        const saved = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const parts = saved.parts.filter((part) => part.type === "text")
+        expect(parts.map((part) => part.text)).toEqual(["First block", "Second block"])
+        expect(parts.every((part) => typeof part.time?.end === "number")).toBe(true)
+      },
+    })
+  })
+
   test.each(["image/png", "application/pdf"])(
     "keeps current user media and stops instead of answering after silently stripping it: %s",
     async (mime) => {
