@@ -1,5 +1,20 @@
 import path from "node:path"
 
+/** Group runners send JSON. Keep comma-separated lists for direct Vitest invocations. */
+export function testFileList(value: string | undefined): string[] | undefined {
+  if (!value) return
+  if (!value.startsWith("["))
+    return value
+      .split(",")
+      .map((file) => file.trim())
+      .filter(Boolean)
+  const files: unknown = JSON.parse(value)
+  if (!Array.isArray(files) || files.some((file) => typeof file !== "string" || file.length === 0)) {
+    throw new Error("AX_TEST_FILES must be a JSON array of non-empty paths")
+  }
+  return files
+}
+
 export function testScanDirectory(argv: readonly string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--") break

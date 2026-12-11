@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest"
 import path from "path"
 import { readFile, writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { tmpdir } from "../fixture/fixture"
 import {
   aggregateRunResults,
@@ -58,6 +58,141 @@ describe("script.test-ci", () => {
     const receipt = JSON.parse(await readFile(path.join(tmp.path, "runtime-contract-1.result.json"), "utf8"))
     expect(receipt).toMatchObject({ code: 0, resultCode: 1, stats: { tests: 0 } })
   })
+
+  test.each(["single worker without coverage", "failed sharded run"])(
+    "clears earlier LCOV for a %s",
+    async (scenario) => {
+      await using tmp = await tmpdir()
+      const preload = path.join(tmp.path, "report-without-coverage.mjs")
+      const sharded = scenario === "failed sharded run"
+      await writeFile(
+        preload,
+        `
+      import { basename } from "node:path"
+      import { writeFileSync } from "node:fs"
+      if (basename(process.argv[1] ?? "") === "vitest.mjs") {
+        const junit = process.argv.find((arg) => arg.startsWith("--outputFile.junit=")).slice("--outputFile.junit=".length)
+        writeFileSync(junit, '<testsuite tests="1"><testcase name="ran"/></testsuite>')
+        process.exit(${sharded ? 1 : 0})
+      }
+    `,
+      )
+      await writeFile(path.join(tmp.path, "lcov.info"), "TN:\nSF:src/index.ts\nDA:1,1\nend_of_record\n")
+
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "script/test-ci.ts",
+          "runtime-contract",
+          "--dir",
+          tmp.path,
+          "--coverage",
+          "--coverage-dir",
+          tmp.path,
+          "--coverage-summary-out",
+          path.join(tmp.path, "coverage.json"),
+          "--coverage-report-out",
+          path.join(tmp.path, "coverage.md"),
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            AX_TEST_COVERAGE: "1",
+            AX_TEST_SHARD_INDEX: "1",
+            AX_TEST_SHARD_COUNT: "19",
+            AX_TEST_SHARD_SIZE: sharded ? "1" : "",
+            NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+          },
+        },
+      )
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(1)
+      await expect(readFile(path.join(tmp.path, "lcov.info"))).rejects.toMatchObject({ code: "ENOENT" })
+      if (sharded) expect(result.stdout).toMatch(/Running \d+ runtime-contract shards/)
+      else expect(result.stderr).toMatch(/Coverage was requested but .* was not created/)
+    },
+  )
+
+  test("an exited worker can return its report when a descendant still holds the output pipes", async () => {
+    await using tmp = await tmpdir()
+    const preload = path.join(tmp.path, "hold-vitest-output.mjs")
+    await writeFile(
+      preload,
+      `
+      import { basename } from "node:path"
+      import { spawn } from "node:child_process"
+      import { writeFileSync } from "node:fs"
+      if (basename(process.argv[1] ?? "") === "vitest.mjs") {
+        const junit = process.argv.find((arg) => arg.startsWith("--outputFile.junit=")).split("=").slice(1).join("=")
+        writeFileSync(junit, '<testsuite tests="1"><testcase name="ran"/></testsuite>')
+        const descendant = spawn(process.execPath, ["-e", "setTimeout(() => {}, 4000)"], {
+          stdio: ["ignore", "inherit", "inherit"],
+        })
+        descendant.unref()
+        process.stdout.write("worker output before exit\\n", () => process.exit(0))
+      }
+    `,
+    )
+
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "script/test-ci.ts", "runtime-contract", "--rerun-on-fail", "0", "--dir", tmp.path],
+      {
+        encoding: "utf8",
+        timeout: 3000,
+        env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` },
+      },
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
+    expect(await readFile(path.join(tmp.path, "runtime-contract-1.stdout.log"), "utf8")).toContain(
+      "worker output before exit",
+    )
+  })
+
+  test("workers do not wait for caller stdin and still write artifacts after caller stdout closes", async () => {
+    await using tmp = await tmpdir()
+    const preload = path.join(tmp.path, "check-vitest-stdio.mjs")
+    await writeFile(
+      preload,
+      `
+      import { basename } from "node:path"
+      import { writeFileSync } from "node:fs"
+      if (basename(process.argv[1] ?? "") === "vitest.mjs") {
+        for await (const chunk of process.stdin) throw new Error("Unexpected input: " + chunk)
+        const junit = process.argv.find((arg) => arg.startsWith("--outputFile.junit=")).slice("--outputFile.junit=".length)
+        writeFileSync(junit, '<testsuite tests="1"><testcase name="ran"/></testsuite>')
+        process.stdout.write("captured worker output\\n", () => process.exit(0))
+      }
+    `,
+    )
+
+    const runner = spawn(
+      process.execPath,
+      ["--import", "tsx", "script/test-ci.ts", "runtime-contract", "--rerun-on-fail", "0", "--dir", tmp.path],
+      {
+        stdio: ["pipe", "pipe", "ignore"],
+        timeout: 5000,
+        env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` },
+      },
+    )
+    runner.stdout.destroy()
+    try {
+      const exit = await new Promise<number | null>((resolve, reject) => {
+        runner.once("error", reject)
+        runner.once("close", resolve)
+      })
+      expect(exit).toBe(0)
+      expect(await readFile(path.join(tmp.path, "runtime-contract-1.stdout.log"), "utf8")).toContain(
+        "captured worker output",
+      )
+    } finally {
+      runner.stdin.destroy()
+    }
+  })
   test("never reruns integration contracts even when a caller requests retries", () => {
     expect(resolveRerunOnFail({ group: "integration", flagValue: "2", githubActions: "true" })).toBe(0)
   })
@@ -77,6 +212,19 @@ describe("script.test-ci", () => {
   test("never reruns runtime contracts even when CI or a flag requests retries", () => {
     expect(resolveRerunOnFail({ group: "runtime-contract", flagValue: undefined, githubActions: "true" })).toBe(0)
     expect(resolveRerunOnFail({ group: "runtime-contract", flagValue: "2", githubActions: "true" })).toBe(0)
+  })
+
+  test("only applies the GitHub Actions retry default when running on GitHub Actions", () => {
+    expect(resolveRerunOnFail({ flagValue: undefined, githubActions: "true" })).toBe(1)
+    expect(resolveRerunOnFail({ flagValue: undefined, githubActions: "false" })).toBe(0)
+    expect(resolveRerunOnFail({ flagValue: "0", githubActions: "true" })).toBe(0)
+  })
+
+  test.each(["2files", "2.5", "9007199254740992"])("rejects invalid CI integers %s", (value) => {
+    expect(() => resolveRerunOnFail({ flagValue: value, githubActions: undefined })).toThrow("Invalid value")
+    expect(() => resolveMatrixShard({ indexValue: "1", countValue: value })).toThrow("Invalid value")
+    expect(() => resolveMatrixShard({ indexValue: value, countValue: "4" })).toThrow("Invalid value")
+    expect(() => resolveShardConcurrency({ envValue: value, coverage: false, shardCount: 4 })).toThrow("Invalid value")
   })
 
   test("parses valid non-negative integers and keeps default when option missing", () => {
@@ -304,6 +452,39 @@ describe("script.test-ci", () => {
     expect(result.tests).toBe(1)
     expect(result.failures).toBe(1)
     expect(result.ignored).toBe(0)
+  })
+
+  test("does not treat a lookalike interruption as harmless", async () => {
+    await using tmp = await tmpdir()
+    const junit = path.join(tmp.path, "report.xml")
+    await writeFile(
+      junit,
+      '<testsuite tests="1" failures="0" errors="1"><testcase name="test">' +
+        '<error message="Unexpected failure: All fibers interrupted without error">trace</error>' +
+        "</testcase></testsuite>",
+    )
+
+    const result = await parseJUnit(junit)
+    expect(result).toMatchObject({ failures: 1, ignored: 0 })
+    expect(resolveRunExitCode(1, result)).toBe(1)
+  })
+
+  test("keeps explicit zero totals and ignores element-like text when a total is absent", async () => {
+    await using tmp = await tmpdir()
+    const junit = path.join(tmp.path, "report.xml")
+    const failure = '<error message="All fibers interrupted without error">example</error>'
+    await writeFile(
+      junit,
+      '<testsuite tests="1" failures="0" errors="0"><testcase name="test">' +
+        `<system-out><![CDATA[<skipped/><failure/>${failure}]]></system-out>` +
+        "</testcase></testsuite>",
+    )
+    const result = await parseJUnit(junit)
+    expect(result).toMatchObject({ tests: 1, skipped: 0, failures: 0, ignored: 0 })
+    expect(resolveRunExitCode(0, result)).toBe(0)
+
+    await writeFile(junit, '<testsuites tests="0"><testsuite><testcase name="fixture"/></testsuite></testsuites>')
+    expect(resolveRunExitCode(0, await parseJUnit(junit))).toBe(1)
   })
 
   test.each([0, 1])("does not excuse an exit with errors=%i and no JUnit error elements", async (errors) => {

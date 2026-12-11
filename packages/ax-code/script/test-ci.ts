@@ -1,4 +1,4 @@
-import { spawn } from "child_process"
+import { spawn, type ChildProcess } from "child_process"
 import { createRequire } from "module"
 import path from "path"
 import fs from "fs/promises"
@@ -31,6 +31,7 @@ type ShardCoverage = {
 
 const harmlessEffectInterrupt = "All fibers interrupted without error"
 const testingReports = path.resolve(root, "../../.internal/reports/testing")
+const EXIT_PIPE_DRAIN_MS = 250
 
 // Resolve the vitest CLI from the installed package (its ./vitest.mjs bin is not
 // exposed via "exports"). Spawned with the current node so CI runs Bun-free.
@@ -56,10 +57,15 @@ export function resolveTestCIGroup(argv = process.argv.slice(2)) {
   return group
 }
 
+function parseInteger(value: string) {
+  const parsed = /^[+-]?\d+$/.test(value.trim()) ? Number(value) : NaN
+  return Number.isSafeInteger(parsed) ? parsed : NaN
+}
+
 export function num(name: string, fallback = 0) {
   const value = arg(name)
   if (!value) return fallback
-  const parsed = Number.parseInt(value, 10)
+  const parsed = parseInteger(value)
   if (Number.isNaN(parsed) || parsed < 0) throw new Error(`Invalid value for ${name}: ${value}`)
   return parsed
 }
@@ -71,7 +77,7 @@ export function resolveRerunOnFail(input: {
 }) {
   if (input.group === "runtime-contract" || input.group === "integration") return 0
   if (input.flagValue != null && input.flagValue !== "") {
-    const parsed = Number.parseInt(input.flagValue, 10)
+    const parsed = parseInteger(input.flagValue)
     if (Number.isNaN(parsed) || parsed < 0) {
       throw new Error(`Invalid value for --rerun-on-fail: ${input.flagValue}`)
     }
@@ -80,7 +86,7 @@ export function resolveRerunOnFail(input: {
   // Last-run-wins already greens a passing retry. Default one retry on GitHub
   // Actions so a single flake does not fail the required job; local runs stay
   // fail-fast unless `--rerun-on-fail` is passed.
-  return input.githubActions ? 1 : 0
+  return input.githubActions === "true" ? 1 : 0
 }
 
 export function shardFiles(files: string[], size: number) {
@@ -97,8 +103,8 @@ export function resolveMatrixShard(input: { indexValue: string | undefined; coun
   if (!hasIndex || !hasCount) {
     throw new Error("AX_TEST_SHARD_INDEX and AX_TEST_SHARD_COUNT must be set together")
   }
-  const count = Number.parseInt(input.countValue!, 10)
-  const index = Number.parseInt(input.indexValue!, 10)
+  const count = parseInteger(input.countValue!)
+  const index = parseInteger(input.indexValue!)
   if (!Number.isSafeInteger(count) || count < 1) {
     throw new Error(`Invalid value for AX_TEST_SHARD_COUNT: ${input.countValue}`)
   }
@@ -144,7 +150,7 @@ export function resolveShardConcurrency(input: {
   shardCount: number
 }) {
   if (input.envValue != null && input.envValue !== "") {
-    const parsed = Number.parseInt(input.envValue, 10)
+    const parsed = parseInteger(input.envValue)
     if (Number.isNaN(parsed) || parsed < 1) {
       throw new Error(`Invalid value for AX_TEST_SHARD_CONCURRENCY: ${input.envValue}`)
     }
@@ -172,22 +178,30 @@ function attrs(text: string) {
   return Object.fromEntries(Array.from(text.matchAll(/(\w+)="([^"]*)"/g)).map((part) => [part[1], part[2]]))
 }
 
+function reportCount(value: string | undefined, fallback: number) {
+  const parsed = value === undefined ? NaN : parseInteger(value)
+  return Number.isNaN(parsed) || parsed < 0 ? fallback : parsed
+}
+
 export async function parseJUnit(file: string) {
   if (!existsSync(file)) {
     return { tests: 0, failures: 0, skipped: 0, time: 0, ignored: 0 }
   }
-  const text = await fs.readFile(file, "utf8")
-  const rootTag = text.match(/<(testsuites|testsuite)\s+([^>]+)>/)
+  const text = (await fs.readFile(file, "utf8")).replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
+  const rootTag = text.match(/<(testsuites|testsuite)(?=[\s>])([^>]*)>/)
   const data = rootTag ? attrs(rootTag[2] ?? "") : {}
-  const tests = Number.parseInt(data.tests ?? "") || text.match(/<testcase\b/g)?.length || 0
-  const errorTags = Array.from(text.matchAll(/<error\b[^>]*(?:\/>|>[\s\S]*?<\/error>)/g), (match) => match[0] ?? "")
-  const failureCount = Number.parseInt(data.failures ?? "") || (text.match(/<failure\b/g)?.length ?? 0)
-  const errorCount = Number.parseInt(data.errors ?? "") || errorTags.length
+  const tests = reportCount(data.tests, text.match(/<testcase(?=[\s/>])/g)?.length ?? 0)
+  const errorTags = [...text.matchAll(/<error(?=[\s/>])([^>]*)>/g)]
+  const failureCount = reportCount(data.failures, text.match(/<failure(?=[\s/>])/g)?.length ?? 0)
+  const errorCount = reportCount(data.errors, errorTags.length)
   const failures = failureCount + errorCount
-  const skipped = Number.parseInt(data.skipped ?? "") || (text.match(/<skipped\b/g)?.length ?? 0)
+  const skipped = reportCount(data.skipped, text.match(/<skipped(?=[\s/>])/g)?.length ?? 0)
   const time = Number.parseFloat(data.time ?? "") || 0
   const ignored =
-    failureCount === 0 && errorCount === 1 && errorTags.length === 1 && errorTags[0]?.includes(harmlessEffectInterrupt)
+    failureCount === 0 &&
+    errorCount === 1 &&
+    errorTags.length === 1 &&
+    attrs(errorTags[0]![1]!).message === harmlessEffectInterrupt
       ? 1
       : 0
   return { tests, failures: Math.max(0, failures - ignored), skipped, time, ignored }
@@ -208,9 +222,10 @@ function tee(stream: Readable | null, writer: NodeJS.WriteStream): Promise<strin
   if (!stream) return Promise.resolve("")
   return new Promise((resolve) => {
     let text = ""
-    stream.on("data", (chunk: Buffer) => {
-      writer.write(chunk)
-      text += chunk.toString()
+    stream.setEncoding("utf8")
+    stream.on("data", (chunk: string) => {
+      if (!writer.destroyed) writer.write(chunk)
+      text += chunk
     })
     const finish = () => resolve(text)
     stream.once("end", finish)
@@ -219,18 +234,35 @@ function tee(stream: Readable | null, writer: NodeJS.WriteStream): Promise<strin
   })
 }
 
+async function collectChild(proc: ChildProcess) {
+  const output = Promise.all([tee(proc.stdout, process.stdout), tee(proc.stderr, process.stderr)])
+  const exit = await new Promise<{ code: number; signal?: string; error?: string }>((resolve) => {
+    proc.once("exit", (code, signal) => resolve({ code: code ?? 1, ...(signal ? { signal } : {}) }))
+    proc.once("error", (error) => resolve({ code: 1, error: error.message }))
+  })
+  // A descendant may still hold the pipes after Vitest has exited.
+  const timer = setTimeout(() => {
+    proc.stdout?.destroy()
+    proc.stderr?.destroy()
+  }, EXIT_PIPE_DRAIN_MS).unref()
+  try {
+    const [stdout, stderr] = await output
+    return { stdout, stderr, exit }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function run(
   group: string,
   files: string[],
   dir: string,
   run: number,
+  coverageDir: string | undefined,
   shard?: number,
   shardCoverage?: ShardCoverage,
 ) {
   const file = path.join(dir, `${group}-${run}${shard ? `-shard-${shard}` : ""}.xml`)
-  const coverageDir = coverageOn()
-    ? path.resolve(root, arg("--coverage-dir") ?? path.join(testingReports, "coverage"))
-    : undefined
   // The 30s per-test timeout and setup/preload files come from vitest.config.ts.
   // The exact file set is passed through the config's `include` via AX_TEST_FILES
   // (vitest positional filters can't reliably target an exact set).
@@ -262,17 +294,10 @@ async function run(
   console.log(`Starting ${label}: ${files.length} test files`)
   const proc = spawn(process.execPath, command, {
     cwd: root,
-    stdio: ["inherit", "pipe", "pipe"],
-    env: { ...process.env, AX_TEST_FILES: files.join(",") },
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, AX_TEST_FILES: JSON.stringify(files) },
   })
-  const [stdout, stderr, exit] = await Promise.all([
-    tee(proc.stdout, process.stdout),
-    tee(proc.stderr, process.stderr),
-    new Promise<{ code: number; signal?: string; error?: string }>((resolve) => {
-      proc.on("exit", (code, signal) => resolve({ code: code ?? 1, ...(signal ? { signal } : {}) }))
-      proc.on("error", (error) => resolve({ code: 1, error: error.message }))
-    }),
-  ])
+  const { stdout, stderr, exit } = await collectChild(proc)
   const stats = await parseJUnit(file)
   const resultCode = exit.signal || exit.error ? exit.code : resolveRunExitCode(exit.code, stats)
   const durationMs = Date.now() - started
@@ -294,7 +319,8 @@ async function run(
   } satisfies Result
 }
 
-async function mergeCoverageReports(blobDir: string, coverageDir: string, ignoredUnhandledErrors: number) {
+async function mergeCoverageReports(blobDir: string, coverageDir: string) {
+  const lcovFile = path.join(coverageDir, "lcov.info")
   const command = [
     vitestCli(),
     `--merge-reports=${blobDir}`,
@@ -305,23 +331,16 @@ async function mergeCoverageReports(blobDir: string, coverageDir: string, ignore
     "--coverage.reporter=lcov",
     `--coverage.reportsDirectory=${coverageDir}`,
   ]
-  if (ignoredUnhandledErrors > 0) command.push("--dangerouslyIgnoreUnhandledErrors")
   const proc = spawn(process.execPath, command, {
     cwd: root,
-    stdio: ["inherit", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
     env: process.env,
   })
-  const [, , code] = await Promise.all([
-    tee(proc.stdout, process.stdout),
-    tee(proc.stderr, process.stderr),
-    new Promise<number>((resolve) => {
-      proc.on("exit", (value) => resolve(value ?? 1))
-      proc.on("error", () => resolve(1))
-    }),
-  ])
+  const {
+    exit: { code },
+  } = await collectChild(proc)
   if (code !== 0) throw new Error(`Vitest coverage merge failed with exit code ${code}`)
 
-  const lcovFile = path.join(coverageDir, "lcov.info")
   if (!existsSync(lcovFile)) throw new Error(`Vitest coverage merge did not create ${lcovFile}`)
 }
 
@@ -410,6 +429,12 @@ async function summary(group: string, runs: Result[]) {
 }
 
 async function main() {
+  // A caller may close its output pipe while we still owe it test artifacts.
+  const handleOutputError = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error
+  }
+  process.stdout.on("error", handleOutputError)
+  process.stderr.on("error", handleOutputError)
   const group = resolveTestCIGroup()
 
   const all = await list()
@@ -426,7 +451,10 @@ async function main() {
   if (files.length === 0) {
     throw new Error(`No tests in group: ${group}; refusing an empty CI run`)
   }
-  if (flag("--coverage") && !coverageOn()) {
+  const coverageDir = coverageOn()
+    ? path.resolve(root, arg("--coverage-dir") ?? path.join(testingReports, "coverage"))
+    : undefined
+  if (flag("--coverage") && !coverageDir) {
     console.log("Skipping V8 coverage on GitHub Actions (set AX_TEST_COVERAGE=1 to enable)")
   }
 
@@ -441,11 +469,13 @@ async function main() {
     console.log("TUI native dependencies are ready for offline test workers")
   }
 
-  const shardSize = process.env.AX_TEST_SHARD_SIZE ? Number.parseInt(process.env.AX_TEST_SHARD_SIZE, 10) : files.length
+  const shardSize = process.env.AX_TEST_SHARD_SIZE ? parseInteger(process.env.AX_TEST_SHARD_SIZE) : files.length
   const shards = shardFiles(files, shardSize)
   const runPass = async (runNumber: number): Promise<Result> => {
+    // Failed shards skip the merge, so clear any previous report before they run.
+    if (coverageDir) await fs.rm(path.join(coverageDir, "lcov.info"), { force: true })
     const coverageWorkDir =
-      coverageOn() && shards.length > 1
+      coverageDir && shards.length > 1
         ? await fs.mkdtemp(path.join(dir, `.coverage-${group}-${runNumber}-`))
         : undefined
     const blobDir = coverageWorkDir ? path.join(coverageWorkDir, "blobs") : undefined
@@ -454,7 +484,7 @@ async function main() {
     try {
       const concurrency = resolveShardConcurrency({
         envValue: process.env.AX_TEST_SHARD_CONCURRENCY,
-        coverage: coverageOn(),
+        coverage: coverageDir !== undefined,
         shardCount: shards.length,
       })
       if (shards.length > 1) {
@@ -468,11 +498,11 @@ async function main() {
               reportsDirectory: path.join(coverageWorkDir, `shard-${shardNumber}`),
             }
           : undefined
-        return await run(group, shard, dir, runNumber, shardNumber, shardCoverage)
+        return await run(group, shard, dir, runNumber, coverageDir, shardNumber, shardCoverage)
       })
 
       const result = aggregateRunResults(group, runNumber, dir, results)
-      if (blobDir && result.code === 0) await mergeCoverageReports(blobDir, result.coverageDir!, result.ignored)
+      if (blobDir && result.code === 0) await mergeCoverageReports(blobDir, coverageDir!)
       return result
     } finally {
       if (coverageWorkDir) await fs.rm(coverageWorkDir, { recursive: true, force: true })
@@ -493,9 +523,7 @@ async function main() {
 
   await summary(group, runs)
   const failed = didLastRunFail(runs)
-  if (coverageOn() && !failed) {
-    const coverageDir = runs[runs.length - 1]?.coverageDir
-    if (!coverageDir) throw new Error("Coverage was requested but the test run did not retain its output directory")
+  if (coverageDir && !failed) {
     const lcovFile = path.join(coverageDir, "lcov.info")
     if (!existsSync(lcovFile)) throw new Error(`Coverage was requested but ${lcovFile} was not created`)
     await writeCoverageArtifacts({
