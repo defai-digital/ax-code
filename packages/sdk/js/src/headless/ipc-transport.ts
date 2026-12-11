@@ -16,7 +16,7 @@ import {
 
 /** Options for `createIpcTransport`: Unix socket path, directory, and headers. */
 export type IpcTransportOptions = {
-  /** Path to the Unix domain socket or `host:port` for loopback fallback. */
+  /** Path to the Unix domain socket. */
   socketPath: string
   directory?: string
   headers?: Record<string, string>
@@ -103,13 +103,15 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
   let readerPromise: Promise<void> | undefined
   let closePromise: Promise<void> | undefined
   let closed = false
+  const dialAbort = new AbortController()
+  const dialSignal = options.signal ? AbortSignal.any([options.signal, dialAbort.signal]) : dialAbort.signal
 
   const baseHeaders = buildBaseHeaders(options)
 
   async function ensureConnection(): Promise<IpcTransportConnectResult> {
     if (connection) return connection
     if (pendingConnection) return pendingConnection
-    pendingConnection = connectIpcTransport(options)
+    pendingConnection = connectIpcTransport({ ...options, signal: dialSignal })
       .then((conn) => {
         pendingConnection = undefined
         // close() may have run while the connection was being established.
@@ -192,8 +194,6 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
     for (const pending of requests) {
       pending.reject(error)
     }
-    pendingEvents.length = 0
-    pendingEventsOverflowed = false
     // End waiting subscriptions cleanly rather than throwing into consumers'
     // loops. Queued events remain available so a remote EOF cannot silently
     // discard the tail of a stream.
@@ -255,6 +255,57 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
     })
   }
 
+  async function* subscribeEvents(signal: AbortSignal): AsyncGenerator<Event> {
+    if (signal.aborted || closePromise) return
+    if (!connection) {
+      try {
+        await runHeadlessRequest({ signal }, ensureConnection)
+      } catch (error) {
+        if (signal.aborted || closePromise) return
+        throw error
+      }
+    }
+    if (signal.aborted || closePromise) return
+
+    const subscriber: IpcEventSubscriber = {
+      queue: pendingEvents.splice(0),
+      resyncRequired: pendingEventsOverflowed,
+    }
+    pendingEventsOverflowed = false
+    eventSubscribers.add(subscriber)
+    try {
+      while (!signal.aborted) {
+        if (subscriber.resyncRequired) {
+          subscriber.resyncRequired = false
+          // The next snapshot supersedes the incomplete history that overflowed.
+          subscriber.queue.length = 0
+          yield bufferOverflowEvent()
+          continue
+        }
+        if (subscriber.queue.length > 0) {
+          yield subscriber.queue.shift()!
+          continue
+        }
+        if (closed) break
+        const next = await new Promise<IteratorResult<Event, undefined>>((resolve) => {
+          const onAbort = () => finish({ value: undefined, done: true })
+          const finish = (value: IteratorResult<Event, undefined>) => {
+            subscriber.waiter = undefined
+            signal.removeEventListener("abort", onAbort)
+            resolve(value)
+          }
+          subscriber.waiter = { resolve: finish }
+          signal.addEventListener("abort", onAbort, { once: true })
+        })
+        if (next.done || signal.aborted) break
+        yield next.value
+      }
+    } finally {
+      eventSubscribers.delete(subscriber)
+      subscriber.queue.length = 0
+    }
+  }
+
   const transport: HeadlessTransport = {
     async requestJson<TResult>(request: HeadlessTransportRequest): Promise<TResult> {
       const response = await writeRequest(request)
@@ -305,56 +356,31 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
       }
     },
 
-    async *subscribe(options: HeadlessTransportSubscribeOptions = {}): AsyncGenerator<Event> {
-      const signal = options.signal
-      if (signal?.aborted) return
-      const subscriber: IpcEventSubscriber = {
-        queue: pendingEvents.splice(0),
-        resyncRequired: pendingEventsOverflowed,
+    subscribe({ signal }: HeadlessTransportSubscribeOptions = {}): AsyncGenerator<Event> {
+      const stop = new AbortController()
+      const subscription = subscribeEvents(signal ? AbortSignal.any([signal, stop.signal]) : stop.signal)
+      const end = subscription.return.bind(subscription)
+      const fail = subscription.throw.bind(subscription)
+      // Async generators serialize return/throw behind pending reads. Wake the
+      // read before asking the generator to close.
+      subscription.return = (value) => {
+        stop.abort()
+        return end(value)
       }
-      pendingEventsOverflowed = false
-      eventSubscribers.add(subscriber)
-      try {
-        await ensureConnection()
-        while (!(signal?.aborted ?? false)) {
-          if (subscriber.resyncRequired) {
-            subscriber.resyncRequired = false
-            yield bufferOverflowEvent()
-            continue
-          }
-          if (subscriber.queue.length > 0) {
-            yield subscriber.queue.shift()!
-            continue
-          }
-          if (closed) break
-          const next = await new Promise<IteratorResult<Event, undefined>>((resolve) => {
-            const onAbort = () => finish({ value: undefined, done: true })
-            const finish = (value: IteratorResult<Event, undefined>) => {
-              if (subscriber.waiter?.resolve !== finish) return
-              subscriber.waiter = undefined
-              signal?.removeEventListener("abort", onAbort)
-              resolve(value)
-            }
-            subscriber.waiter = { resolve: finish }
-            signal?.addEventListener("abort", onAbort, { once: true })
-            // Cover an abort racing between the loop condition and listener
-            // registration.
-            if (signal?.aborted) onAbort()
-          })
-          if (next.done) break
-          yield next.value
-        }
-      } finally {
-        eventSubscribers.delete(subscriber)
-        subscriber.waiter?.resolve({ value: undefined, done: true })
-        subscriber.queue.length = 0
+      subscription.throw = (error) => {
+        stop.abort()
+        return fail(error)
       }
+      return subscription
     },
 
     async close() {
       if (closePromise) return closePromise
       closePromise = (async () => {
         closed = true
+        dialAbort.abort()
+        pendingEvents.length = 0
+        pendingEventsOverflowed = false
         // Fail all pending callers before destroying the socket so they receive
         // a clean error rather than a raw socket destruction error from the reader.
         failAllPending(new Error("IPC transport closed"))

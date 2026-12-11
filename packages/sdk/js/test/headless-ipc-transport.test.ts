@@ -463,7 +463,7 @@ describe("ipc transport client", () => {
     }
   })
 
-  test("requests resynchronization when a subscriber queue overflows", async () => {
+  test("resynchronizes after overflow and only yields new events after the marker", async () => {
     const transport = createIpcTransport({ socketPath })
     const controller = new AbortController()
     try {
@@ -496,6 +496,11 @@ describe("ipc transport client", () => {
           properties: { reason: "buffer_overflow", cursor: "ipc:buffer_overflow" },
         },
       })
+      const live = { type: "server.heartbeat", properties: {} }
+      for (const socket of sockets) {
+        await writeIpcMessage(socket, { type: "event", event: live })
+      }
+      expect(await subscription.next()).toEqual({ done: false, value: live })
     } finally {
       controller.abort()
       await transport.close?.()
@@ -520,6 +525,55 @@ describe("ipc transport client", () => {
     } finally {
       await transport.close?.()
     }
+  })
+
+  test("return ends an idle subscription without closing the shared socket", async () => {
+    const transport = createIpcTransport({ socketPath })
+    try {
+      await transport.requestJson({ path: "/global/health", method: "GET" })
+      const subscription = transport.subscribe()[Symbol.asyncIterator]()
+      const pending = subscription.next()
+      let returned = false
+      const closing = subscription.return!().then((result) => {
+        returned = true
+        return result
+      })
+      await vi.waitFor(() => expect(returned).toBe(true), { timeout: 200 })
+      expect(await closing).toMatchObject({ done: true })
+      expect(await pending).toMatchObject({ done: true })
+      expect(await transport.requestJson({ path: "/global/health", method: "GET" })).toEqual({ healthy: true })
+    } finally {
+      await transport.close?.()
+    }
+  })
+
+  test("a late first subscriber receives buffered events after remote EOF", async () => {
+    const transport = createIpcTransport({ socketPath })
+    try {
+      const closed = expect(transport.requestJson({ path: "/stalled", method: "GET" })).rejects.toThrow(
+        /IPC transport closed/,
+      )
+      await vi.waitFor(() => expect(stalledRequests).toHaveLength(1))
+      const event = { type: "server.connected", properties: {} }
+      for (const socket of sockets) {
+        await writeIpcMessage(socket, { type: "event", event })
+        socket.end()
+      }
+      await closed
+      const subscription = transport.subscribe()[Symbol.asyncIterator]()
+      expect(await subscription.next()).toEqual({ value: event, done: false })
+      expect(await subscription.next()).toMatchObject({ done: true })
+    } finally {
+      await transport.close?.()
+    }
+  })
+
+  test("subscribing after explicit close does not open a socket", async () => {
+    const transport = createIpcTransport({ socketPath })
+    await transport.close?.()
+    const subscription = transport.subscribe()[Symbol.asyncIterator]()
+    await expect(subscription.next()).resolves.toMatchObject({ done: true })
+    expect(sockets.size).toBe(0)
   })
 
   test("drops undefined query values before writing the request frame", async () => {
