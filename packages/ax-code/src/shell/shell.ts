@@ -114,10 +114,13 @@ export namespace Shell {
     // Not a group leader (for example an MCP stdio child). Signaling only the
     // direct pid would orphan its descendants, such as a browser launched by an
     // npx-run bridge, so snapshot them first and reap them with the child.
+    // Without a process group, a PID whose owner already exited may refer to
+    // a different process by the time the snapshot is taken.
+    if (opts?.exited?.()) return
     const descendants = await descendantPids(pid)
+    if (opts?.exited?.()) return
     for (const child of descendants) signalPid(child, signal)
 
-    if (opts?.exited?.() && descendants.length === 0) return
     try {
       if (!opts?.exited?.()) proc.kill(signal)
     } catch {

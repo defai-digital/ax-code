@@ -128,6 +128,53 @@ describe("BackgroundShell registry", () => {
     expect(BackgroundShell.get(info.id, sessionID)?.status).toBe("completed")
   })
 
+  test("session cleanup keeps shells that did not exit and still cleans up other shells", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    vi.spyOn(ProcessRegistry, "register").mockResolvedValue(undefined)
+    const unregister = vi.spyOn(ProcessRegistry, "unregister").mockResolvedValue(undefined)
+    const stuck = Object.assign(fakeProc(), { pid: 123 })
+    const stopped = Object.assign(fakeProc(), { pid: 124 })
+    vi.spyOn(Shell, "killTree").mockImplementation(async (proc) => {
+      if (proc === stopped) stopped.emit("close", null, "SIGTERM")
+    })
+    const sessionID = "ses_bg_cleanup_no_exit"
+    const first = BackgroundShell.register({ sessionID, command: "noop", description: "stuck", proc: stuck })
+    const second = BackgroundShell.register({ sessionID, command: "noop", description: "stopped", proc: stopped })
+
+    try {
+      const cleanup = Promise.allSettled([BackgroundShell.killForSession(sessionID)])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await cleanup).toEqual([{ status: "rejected", reason: expect.any(Error) }])
+      expect(BackgroundShell.get(first.id, sessionID)?.status).toBe("running")
+      expect(BackgroundShell.get(second.id, sessionID)).toBeUndefined()
+      expect(unregister.mock.calls).toEqual([[stopped.pid, "shell"]])
+    } finally {
+      stuck.emit("close", null, "SIGTERM")
+    }
+  })
+
+  test("process errors after spawn do not record a false exit", () => {
+    vi.spyOn(ProcessRegistry, "register").mockResolvedValue(undefined)
+    const unregister = vi.spyOn(ProcessRegistry, "unregister").mockResolvedValue(undefined)
+    const proc = Object.assign(fakeProc(), { pid: 125 })
+    const sessionID = "ses_bg_process_error"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+    try {
+      proc.emit("error", new Error("failed to send signal"))
+      expect(BackgroundShell.get(info.id, sessionID)?.status).toBe("running")
+      expect(unregister).not.toHaveBeenCalled()
+      proc.emit("error", new Error("failed again"))
+    } finally {
+      Object.assign(proc, { exitCode: 0 })
+      proc.emit("close", 0, null)
+    }
+    expect(BackgroundShell.read(info.id, sessionID)).toMatchObject({
+      info: { status: "completed" },
+      output: expect.stringContaining("failed again"),
+    })
+    expect(unregister).toHaveBeenCalledOnce()
+  })
+
   test.each(["completion", "incremental read"] as const)(
     "waiting for %s preserves the replay buffer for the first output observer",
     async (mode) => {

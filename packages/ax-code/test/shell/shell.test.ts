@@ -91,6 +91,20 @@ describe("Shell", () => {
     },
   )
 
+  test.skipIf(process.platform === "win32")("does not discover descendants of an exited child by PID", async () => {
+    await using tmp = await tmpdir()
+    await fs.writeFile(path.join(tmp.path, "ps"), "#!/bin/sh\nprintf '42425 42424\\n'\n", { mode: 0o755 })
+    vi.stubEnv("PATH", `${tmp.path}${path.delimiter}${process.env.PATH}`)
+    const signal = vi.spyOn(process, "kill").mockImplementation((pid) => {
+      if (pid < 0) throw Object.assign(new Error("Process group is gone"), { code: "ESRCH" })
+      return true
+    })
+    const kill = vi.fn()
+    await Shell.killTree({ pid: 42_424, kill }, { exited: () => true })
+    expect(signal.mock.calls).toEqual([[-42_424, "SIGTERM"]])
+    expect(kill).not.toHaveBeenCalled()
+  })
+
   test.skipIf(process.platform === "win32")(
     "still escalates descendants when signaling the direct child throws",
     async () => {

@@ -286,9 +286,10 @@ export namespace BackgroundShell {
       }
     })
 
-    proc.once("error", (error) => {
+    proc.on("error", (error) => {
       appendText("stderr", `\n[background shell error] ${error instanceof Error ? error.message : String(error)}`)
-      finish(entry, "failed", proc.exitCode)
+      // A failed signal or other child error does not prove the process
+      // exited. Node also emits close after a failed spawn.
     })
 
     log.info("background shell started", { id, pid: proc.pid, sessionID: input.sessionID })
@@ -692,17 +693,16 @@ export namespace BackgroundShell {
 
   /** Kill and forget every shell belonging to a session (used on session removal). */
   export async function killForSession(sessionID: string): Promise<void> {
-    for (const entry of [...shells.values()]) {
-      if (entry.sessionID !== sessionID) continue
-      if (entry.killPending) await entry.killPending.catch(() => undefined)
-      if (entry.status === "running") {
-        entry.killRequested = true
-        const proc = entry.proc!
-        await Shell.killTree(proc, { exited: () => entry.exited }).catch(() => undefined)
-        finish(entry, "killed", proc.exitCode)
-      }
-      forget(entry)
-    }
+    const entries = [...shells.values()].filter((entry) => entry.sessionID === sessionID)
+    const results = await Promise.allSettled(
+      entries.map(async (entry) => {
+        await kill(entry.id, sessionID)
+        forget(entry)
+      }),
+    )
+    const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
+    if (failures.length > 0)
+      throw new AggregateError(failures, `Failed to terminate background shells for ${sessionID}`)
   }
 
   export function retentionStatsForTests() {

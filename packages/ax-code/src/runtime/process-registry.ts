@@ -8,6 +8,7 @@ import { Global } from "@/global"
 import { Filesystem } from "@/util/filesystem"
 import { toErrorMessage } from "@/util/error-message"
 import { Log } from "@/util/log"
+import { Lock } from "@/util/lock"
 import { parseJsonResult } from "@/util/json-value"
 import { sleep } from "@/util/timeout"
 
@@ -207,8 +208,11 @@ export namespace ProcessRegistry {
     try {
       if (!Number.isInteger(input.pid) || input.pid < 2) return
       if ((deps.platform ?? process.platform) === "win32") return
+      const file = entryFile(registryDir(deps.dir), input.kind, input.pid)
+      // A child can exit while we probe its identity. Serialize both
+      // operations so teardown cannot remove the entry before it is written.
+      using _lock = await Lock.write(file)
       const owner = await identityOf(deps)
-      const dir = registryDir(deps.dir)
       const entry: Entry = {
         pid: input.pid,
         pgid: input.pgid && input.pgid >= 2 ? input.pgid : 0,
@@ -218,7 +222,7 @@ export namespace ProcessRegistry {
         ownerStartedAt: owner.startedAt,
         commandBase: commandBase(input.command),
       }
-      await writeAtomic(entryFile(dir, entry.kind, entry.pid), `${JSON.stringify(entry, null, 2)}\n`)
+      await writeAtomic(file, `${JSON.stringify(entry, null, 2)}\n`)
     } catch (error) {
       log.warn("failed to register child process", {
         pid: input.pid,
@@ -232,7 +236,9 @@ export namespace ProcessRegistry {
   export async function unregister(pid: number, kind: Kind, deps: Deps = {}): Promise<void> {
     try {
       if (!Number.isInteger(pid) || pid < 2) return
-      await fsp.rm(entryFile(registryDir(deps.dir), kind, pid), { force: true })
+      const file = entryFile(registryDir(deps.dir), kind, pid)
+      using _lock = await Lock.write(file)
+      await fsp.rm(file, { force: true })
     } catch (error) {
       log.warn("failed to unregister child process", { pid, kind, error: toErrorMessage(error) })
     }

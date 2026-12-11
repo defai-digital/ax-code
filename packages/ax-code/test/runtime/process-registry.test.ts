@@ -115,6 +115,36 @@ describe("ProcessRegistry.register", () => {
 })
 
 describe("ProcessRegistry.unregister", () => {
+  test("a removal waits for an earlier registration of the same process", async () => {
+    await using tmp = await tmpdir()
+    const started = Promise.withResolvers<void>()
+    const identity = Promise.withResolvers<string>()
+    const deps: ProcessRegistry.Deps = {
+      dir: tmp.path,
+      platform: "darwin",
+      owner: { pid: 100, startedAt: "owner" },
+      readStartTime: async () => {
+        started.resolve()
+        return identity.promise
+      },
+    }
+    const registration = ProcessRegistry.register({ pid: 777, kind: "shell", command: "echo" }, deps)
+    await started.promise
+    let removed = false
+    const removal = ProcessRegistry.unregister(777, "shell", deps).then(() => {
+      removed = true
+    })
+    try {
+      // Let an unrelated registry operation finish while the first write is held.
+      await ProcessRegistry.unregister(778, "shell", deps)
+      expect(removed).toBe(false)
+    } finally {
+      identity.resolve("child")
+      await Promise.all([registration, removal])
+    }
+    await expect(fsp.stat(path.join(tmp.path, "shell-777.json"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   test("removes the entry and tolerates unknown pids", async () => {
     await using tmp = await tmpdir()
     const dir = path.join(tmp.path, "processes")
