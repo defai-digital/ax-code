@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { rm } from "node:fs/promises"
 import { HeadlessRequestError } from "../src/headless.js"
 import { createIpcTransport } from "../src/headless/ipc-transport.js"
+import * as ipcProtocol from "../src/headless/ipc-protocol.js"
 import {
   IPC_MAX_FRAME_BYTES,
   IpcFrameTooLargeError,
@@ -430,6 +431,27 @@ describe("ipc transport client", () => {
       expect(b2.value).toEqual(expected)
     } finally {
       await transport.close?.()
+    }
+  })
+
+  test("delivers a connection's opening event to both subscribers waiting on the dial", async () => {
+    const transport = createIpcTransport({ socketPath })
+    const event = { type: "server.connected", properties: {} }
+    const readMessages = readIpcMessages
+    const reader = vi.spyOn(ipcProtocol, "readIpcMessages").mockImplementation(async function* (socket) {
+      if (sockets.has(socket)) yield* readMessages(socket)
+      else yield { type: "event", event }
+    })
+    try {
+      const first = transport.subscribe()[Symbol.asyncIterator]()
+      const second = transport.subscribe()[Symbol.asyncIterator]()
+      expect(await Promise.all([first.next(), second.next()])).toEqual([
+        { value: event, done: false },
+        { value: event, done: false },
+      ])
+    } finally {
+      await transport.close?.()
+      reader.mockRestore()
     }
   })
 

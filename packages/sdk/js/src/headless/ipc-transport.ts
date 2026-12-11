@@ -257,16 +257,6 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
 
   async function* subscribeEvents(signal: AbortSignal): AsyncGenerator<Event> {
     if (signal.aborted || closePromise) return
-    if (!connection) {
-      try {
-        await runHeadlessRequest({ signal }, ensureConnection)
-      } catch (error) {
-        if (signal.aborted || closePromise) return
-        throw error
-      }
-    }
-    if (signal.aborted || closePromise) return
-
     const subscriber: IpcEventSubscriber = {
       queue: pendingEvents.splice(0),
       resyncRequired: pendingEventsOverflowed,
@@ -274,6 +264,15 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
     pendingEventsOverflowed = false
     eventSubscribers.add(subscriber)
     try {
+      // Register before dialing so opening frames reach every waiting subscriber.
+      if (!connection) {
+        try {
+          await runHeadlessRequest({ signal }, ensureConnection)
+        } catch (error) {
+          if (signal.aborted || closePromise) return
+          throw error
+        }
+      }
       while (!signal.aborted) {
         if (subscriber.resyncRequired) {
           subscriber.resyncRequired = false
@@ -297,7 +296,7 @@ export function createIpcTransport(options: IpcTransportOptions): HeadlessTransp
           subscriber.waiter = { resolve: finish }
           signal.addEventListener("abort", onAbort, { once: true })
         })
-        if (next.done || signal.aborted) break
+        if (next.done) break
         yield next.value
       }
     } finally {
