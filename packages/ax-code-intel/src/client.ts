@@ -514,9 +514,8 @@ export namespace LSPClient {
         },
       }) as Promise<{ capabilities?: Record<string, unknown>; serverInfo?: { name?: string; version?: string } }>
     // A server that exits or drops its transport fails the handshake at
-    // once instead of holding the caller for the whole timeout. One that is
-    // already gone is sent nothing: vscode-jsonrpc turns a write to a
-    // destroyed stream into an unhandled rejection.
+    // once instead of holding the caller for the whole timeout. Skip the
+    // write for an exited server so the caller keeps its exit status and stderr.
     const serverProcess = input.server.process
     const serverExited = serverProcess.exitCode !== null || serverProcess.signalCode !== null
     // Promise.try: a synchronous throw while building the request must reach

@@ -1,0 +1,14 @@
+diff --git a/lib/common/connection.js b/lib/common/connection.js
+index 28d273dcd164265c583576166a79b6170a3ba4ae..42448b39eef4570be9f1a1f5638a4b577541f3a9 100644
+--- a/lib/common/connection.js
++++ b/lib/common/connection.js
+@@ -1088,7 +1088,8 @@ function createMessageConnection(messageReader, messageWriter, _logger, options)
+                     responsePromises.delete(id);
+                     responsePromise.reject(new messages_1.ResponseError(messages_1.ErrorCodes.MessageWriteError, error.message ? error.message : 'Unknown reason'));
+                     logger.error(`Sending request failed.`);
+-                    throw error;
++                    // The request was already rejected. Throwing from this
++                    // async executor creates a separate unhandled rejection.
+                 }
+             });
+         },
