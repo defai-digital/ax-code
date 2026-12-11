@@ -101,6 +101,7 @@ export type DialogSelectRef<T> = {
 export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const { t } = useLanguage()
   const dialog = useDialog()
+  const isCurrent = dialog.captureCurrent()
   const toast = useToast()
   const { theme } = useTheme()
   const [store, setStore] = createStore({
@@ -112,7 +113,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   let input: InputRenderable
 
   function clearSearch() {
-    if (!store.filter || !isRenderableAlive(input)) return false
+    if (!isCurrent() || !store.filter || !isRenderableAlive(input)) return false
     // The native setter emits INPUT, keeping the query, cursor, and external
     // onFilter consumer synchronized through the normal input path.
     input.value = ""
@@ -294,8 +295,10 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   // Pointer targets are already visible. Scrolling them moves virtual rows
   // under the pointer and feeds synthetic hover events back into selection.
   function highlight(next: number): void {
+    if (!isCurrent()) return
     setStore(storePath("selected", next))
     flush()
+    if (!isCurrent()) return
     const option = selected()
     if (option) props.onMove?.(option)
   }
@@ -361,7 +364,9 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   function runDialogSelectAction(action: () => unknown, failureLabel: string, failureMessage: string) {
     return Promise.resolve()
-      .then(action)
+      .then(() => {
+        if (isCurrent()) return action()
+      })
       .catch((error) => {
         log.warn(failureLabel, { error, title: props.title })
         toast.show({
@@ -385,7 +390,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   let confirmInFlight = false
   function confirmSelected() {
-    if (confirmInFlight) return
+    if (!isCurrent() || confirmInFlight) return
     if (!confirmArmed && Date.now() - openedAt < CONFIRM_GRACE_MS) return
     confirmArmed = true
     const option = selected()
@@ -413,6 +418,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   const keybind = useKeybind()
   useKeyboard((evt) => {
+    if (evt.defaultPrevented || !isCurrent()) return
     setStore(storePath("input", "keyboard"))
 
     if (evt.name === "up" || (evt.ctrl && evt.name === "p")) {
@@ -576,7 +582,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           <text
             fg={theme.textMuted}
             onMouseUp={() => {
-              if (!clearSearch()) dialog.clear()
+              if (isCurrent() && !clearSearch()) dialog.clear()
             }}
           >
             {escLabel()}
@@ -587,10 +593,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             onSubmit={confirmSelected}
             keyBindings={[{ name: "return", action: "submit" }]}
             onInput={(e: string) => {
+              if (!isCurrent()) return
               armConfirm()
               setStore(storePath("filter", e))
               flush()
-              props.onFilter?.(e)
+              if (isCurrent()) props.onFilter?.(e)
             }}
             focusedBackgroundColor={theme.backgroundElement}
             cursorColor={theme.primary}
@@ -599,7 +606,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               input = r
               const cancel = scheduleMicrotaskTask(
                 () => {
-                  focusRenderable(input, { name: "dialog-select-filter-focus" })
+                  if (isCurrent()) focusRenderable(input, { name: "dialog-select-filter-focus" })
                 },
                 {
                   name: "dialog-select-filter-focus",

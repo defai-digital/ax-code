@@ -35,22 +35,24 @@ function Dialog(
   const dimensions = useTerminalDimensions()
   const { theme } = useTheme()
   const renderer = useRenderer()
+  const dialog = useDialog()
   const contextMenu = useContextMenu()
 
   // Only arm dismissal when a press actually begins on the backdrop and no
   // selection is in progress. A drag that starts inside the dialog never
   // delivers a mousedown to the backdrop, so AX Code TUI routing the terminating
   // mouseup here (to whatever is under the cursor at release) won't dismiss it.
-  let armed = false
+  let pressedDialog: (() => boolean) | undefined
 
   return (
     <box
       onMouseDown={() => {
-        armed = !renderer.getSelection()
+        pressedDialog = !renderer.getSelection() ? dialog.captureCurrent() : undefined
       }}
       onMouseUp={() => {
-        if (!armed) return
-        armed = false
+        const isCurrent = pressedDialog
+        pressedDialog = undefined
+        if (!isCurrent?.()) return
         // Re-check at release time like the keyboard-escape guard (line 83):
         // don't dismiss if the press turned into a text selection.
         if (renderer.getSelection()?.getSelectedText()) return
@@ -69,14 +71,14 @@ function Dialog(
     >
       <box
         onMouseDown={(e: MouseEvent) => {
-          armed = false
+          pressedDialog = undefined
           // Right-clicks inside the panel never reach the overlay bubble
           // point, so the context menu is triggered from here directly.
           if (e.button === MouseButton.RIGHT) contextMenuMouseDown(e, contextMenu, renderer)
           e.stopPropagation()
         }}
         onMouseUp={(e: MouseEvent) => {
-          armed = false
+          pressedDialog = undefined
           e.stopPropagation()
         }}
         width={dialogOverlayWidth(props.size === "large" ? 80 : 60, dimensions().width)}
@@ -105,9 +107,9 @@ function init(onUnavailable?: () => void) {
   const renderer = useRenderer()
   const contextMenu = createContextMenu()
 
-  const escapeHandlers = new WeakMap<(typeof store.stack)[number], () => boolean>()
   // Solid batches view disposal. Invalidate queued actions at the transition itself.
   let stackRevision = 0
+  let escapeHandler: (() => boolean) | undefined
 
   useKeyboard((evt) => {
     if (evt.defaultPrevented) return
@@ -121,37 +123,32 @@ function init(onUnavailable?: () => void) {
         return
       }
     }
-    if (store.stack.length === 0) return
-    if ((evt.name === "escape" || (evt.ctrl && evt.name === "c")) && renderer.getSelection()?.getSelectedText()) return
-    if (evt.name === "escape" || (evt.ctrl && evt.name === "c")) {
-      const current = store.stack.at(-1)
-      if (!current) return
-      // Global dismissal runs before a picker can handle the key itself.
-      // Let only the current dialog consume Escape (for example, to clear
-      // search first); Ctrl+C remains an unconditional dismissal.
-      if (evt.name === "escape" && escapeHandlers.get(current)?.()) {
-        evt.preventDefault()
-        evt.stopPropagation()
-        return
-      }
-      const closed: Array<(() => void) | undefined> = []
+    if (evt.name !== "escape" && !(evt.ctrl && evt.name === "c")) return
+    if (renderer.getSelection()?.getSelectedText()) return
+    // The current picker can consume Escape to clear search first. A dialog
+    // queued in this turn must also be dismissible before its view mounts.
+    const closed: Array<(() => void) | undefined> = []
+    if (!(evt.name === "escape" && escapeHandler?.())) {
       setStore((draft) => {
+        if (draft.stack.length === 0) return
         const pending = draft.stack.pop()
         if (pending) closed.push(pending.onClose)
       })
-      evt.preventDefault()
-      evt.stopPropagation()
       if (closed.length === 0) return
       stackRevision++
+      escapeHandler = undefined
       refocus()
-      closeItems(closed)
     }
+    evt.preventDefault()
+    evt.stopPropagation()
+    closeItems(closed)
   })
 
   let focus: Renderable | null
   let cancelRefocus: (() => void) | undefined
   function changeStack(next: (typeof store.stack)[number][]) {
     stackRevision++
+    escapeHandler = undefined
     let previous: Array<(() => void) | undefined> = []
     setStore((draft) => {
       // The draft includes dialogs queued earlier in the same input turn.
@@ -200,11 +197,10 @@ function init(onUnavailable?: () => void) {
       return () => stackRevision === revision
     },
     registerEscapeHandler(handler: () => boolean) {
-      const item = store.stack.at(-1)
-      if (!item) return () => {}
-      escapeHandlers.set(item, handler)
+      if (store.stack.length === 0) return () => {}
+      escapeHandler = handler
       return () => {
-        if (escapeHandlers.get(item) === handler) escapeHandlers.delete(item)
+        if (escapeHandler === handler) escapeHandler = undefined
       }
     },
     clear() {

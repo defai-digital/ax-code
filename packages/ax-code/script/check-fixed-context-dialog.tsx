@@ -12,6 +12,7 @@ process.env.XDG_CONFIG_HOME = state
 process.env.XDG_DATA_HOME = state
 process.env.AX_CODE_DISABLE_PROJECT_CONFIG = "true"
 const { testRender } = await import("ax-tui/solid")
+const { MouseButton } = await import("ax-tui")
 const { KVProvider, useKV } = await import("../src/cli/tui/context/kv")
 const { TuiConfigProvider } = await import("../src/cli/tui/context/tui-config")
 const { LanguageProvider } = await import("../src/cli/tui/context/language")
@@ -20,8 +21,10 @@ const { KeybindProvider } = await import("../src/cli/tui/context/keybind")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
 const { DialogProvider, DialogStack, useDialog } = await import("../src/cli/tui/ui/dialog")
 const { CommandProvider } = await import("../src/cli/tui/component/dialog-command")
+const { DialogAlert } = await import("../src/cli/tui/ui/dialog-alert")
 const { DialogConfirm } = await import("../src/cli/tui/ui/dialog-confirm")
 const { DialogPrompt } = await import("../src/cli/tui/ui/dialog-prompt")
+const { DialogSelect } = await import("../src/cli/tui/ui/dialog-select")
 const { FixedContextDialog } = await import("../src/cli/tui/component/dialog-fixed-context")
 const { createEffect } = await import("solid-js")
 
@@ -69,6 +72,19 @@ try {
   ]) {
     ready = false
     const setup = await testRender(() => <Providers />, { width, height })
+    const pressEscape = () =>
+      setup.renderer.keyInput.processParsedKey({
+        name: "escape",
+        ctrl: false,
+        meta: false,
+        shift: false,
+        option: false,
+        number: false,
+        sequence: "\x1b",
+        raw: "\x1b",
+        eventType: "press",
+        source: "raw",
+      })
     try {
       const deadline = Date.now() + 5000
       while (!ready && Date.now() < deadline) {
@@ -303,6 +319,67 @@ try {
       await setup.renderOnce()
       assert.equal(accepted, 1, "confirmation fired more than once before the next render")
       assert(setup.captureCharFrame().includes("Follow-up question"), "confirming closed the next dialog")
+
+      let selections = 0
+      const showPicker = () =>
+        dialog.replace(() => (
+          <DialogSelect
+            title="Choose an option"
+            options={[{ value: 1, title: "Select me" }]}
+            onSelect={() => selections++}
+          />
+        ))
+      showPicker()
+      await setup.flush()
+      setup.mockInput.pressArrow("down")
+      setup.mockInput.pressKey("RETURN")
+      pressEscape()
+      await setup.flush()
+      assert.equal(selections, 0, "dismissed picker still started its deferred selection")
+
+      selections = 0
+      showPicker()
+      await setup.flush()
+      setup.mockInput.pressArrow("down")
+      dialog.replace(() => <DialogPrompt title="Question after picker" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(selections, 0, "Enter invoked a superseded picker")
+      assert(setup.captureCharFrame().includes("Question after picker"), setup.captureCharFrame())
+
+      const alert = DialogAlert.show(dialog, "Original alert", "Read this")
+      await setup.flush()
+      dialog.replace(() => <DialogPrompt title="Question after alert" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      await alert
+      assert(setup.captureCharFrame().includes("Question after alert"), "Enter closed the alert replacement")
+
+      dialog.clear()
+      await setup.flush()
+      let closedBeforeRender = 0
+      dialog.replace(
+        () => <DialogPrompt title="Opened then dismissed" />,
+        () => closedBeforeRender++,
+      )
+      pressEscape()
+      await setup.flush()
+      assert.equal(dialog.stack.length, 0, "Escape did not dismiss a dialog queued in the same turn")
+      assert.equal(closedBeforeRender, 1, "the queued dialog did not close exactly once")
+
+      dialog.replace(() => <DialogPrompt title="Before backdrop press" />)
+      await setup.flush()
+      await setup.renderOnce()
+      await setup.mockMouse.pressDown(0, 0, MouseButton.LEFT)
+      dialog.replace(() => <DialogPrompt title="After backdrop press" />)
+      await setup.flush()
+      await setup.renderOnce()
+      await setup.mockMouse.release(0, 0, MouseButton.LEFT)
+      await setup.flush()
+      await setup.renderOnce()
+      assert(setup.captureCharFrame().includes("After backdrop press"), "a stale backdrop press closed a new dialog")
 
       for (const [key, expected] of [
         ["RETURN", true],
