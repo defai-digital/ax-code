@@ -18,7 +18,9 @@ describe("repo-structure workflow policy", () => {
     const actionlintIndex = workflow.indexOf("raven-actions/actionlint@")
     const installIndex = workflow.indexOf("pnpm install --frozen-lockfile")
     expect(actionlintIndex).toBeGreaterThan(-1)
-    expect(workflow.slice(actionlintIndex, workflow.indexOf("\n", actionlintIndex))).toContain("# v2.2.0")
+    expect(workflow.slice(actionlintIndex, workflow.indexOf("\n", actionlintIndex))).toMatch(
+      /^raven-actions\/actionlint@[a-f0-9]{40} # v2\.3\.0$/,
+    )
     expect(installIndex).toBeGreaterThan(actionlintIndex)
   })
 

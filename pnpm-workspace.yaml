@@ -42,7 +42,7 @@ catalog:
   "hono-openapi": "1.1.2"
   "luxon": "3.6.1"
   "remeda": "2.50.0"
-  "semver": "7.8.5"
+  "semver": "7.8.6"
   "sigstore": "5.0.0"
   "@sigstore/sign": "5.0.0"
   "@sigstore/bundle": "5.0.0"
