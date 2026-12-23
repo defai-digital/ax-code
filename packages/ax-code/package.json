@@ -17,7 +17,7 @@
     "test:recovery": "tsx script/test-groups.ts recovery",
     "test:e2e": "tsx script/test-groups.ts e2e",
     "test:deterministic": "tsx script/test-groups.ts deterministic",
-    "test:live": "tsx script/test-groups.ts live",
+    "test:live": "tsx script/test-ci.ts live",
     "test:tui-renderer": "tsx script/test-groups.ts tui-renderer",
     "test:ci": "tsx script/test-ci.ts",
     "test:risk": "tsx script/test-risk.ts",

@@ -12,6 +12,7 @@ process.env.XDG_CONFIG_HOME = state
 process.env.XDG_DATA_HOME = state
 process.env.AX_CODE_DISABLE_PROJECT_CONFIG = "true"
 const { testRender } = await import("ax-tui/solid")
+const { MouseButton } = await import("ax-tui")
 const { KVProvider, useKV } = await import("../src/cli/tui/context/kv")
 const { TuiConfigProvider } = await import("../src/cli/tui/context/tui-config")
 const { LanguageProvider } = await import("../src/cli/tui/context/language")
@@ -20,7 +21,10 @@ const { KeybindProvider } = await import("../src/cli/tui/context/keybind")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
 const { DialogProvider, DialogStack, useDialog } = await import("../src/cli/tui/ui/dialog")
 const { CommandProvider } = await import("../src/cli/tui/component/dialog-command")
+const { DialogAlert } = await import("../src/cli/tui/ui/dialog-alert")
+const { DialogConfirm } = await import("../src/cli/tui/ui/dialog-confirm")
 const { DialogPrompt } = await import("../src/cli/tui/ui/dialog-prompt")
+const { DialogSelect } = await import("../src/cli/tui/ui/dialog-select")
 const { FixedContextDialog } = await import("../src/cli/tui/component/dialog-fixed-context")
 const { createEffect } = await import("solid-js")
 
@@ -65,6 +69,19 @@ try {
   ]) {
     ready = false
     const setup = await testRender(() => <Providers />, { width, height })
+    const pressEscape = () =>
+      setup.renderer.keyInput.processParsedKey({
+        name: "escape",
+        ctrl: false,
+        meta: false,
+        shift: false,
+        option: false,
+        number: false,
+        sequence: "\x1b",
+        raw: "\x1b",
+        eventType: "press",
+        source: "raw",
+      })
     try {
       const deadline = Date.now() + 5000
       while (!ready && Date.now() < deadline) {
@@ -186,24 +203,28 @@ try {
 
       const pendingConfirm = Promise.withResolvers<void>()
       let confirmations = 0
+      let confirmedValue: string | undefined
       dialog.replace(() => (
         <DialogPrompt
           title="Pending question"
           value="Question draft"
-          onConfirm={async () => {
+          onConfirm={async (value) => {
             confirmations++
+            confirmedValue = value
             await pendingConfirm.promise
           }}
         />
       ))
       await setup.flush()
       await setup.renderOnce()
+      await setup.mockInput.typeText("!")
       setup.mockInput.pressKey("RETURN")
       await setup.flush()
       setup.mockInput.pressKey("RETURN")
       await setup.flush()
       const failures: string[] = []
       if (confirmations !== 1) failures.push(`pending prompt submitted ${confirmations} times`)
+      assert.equal(confirmedValue, "Question draft!", "editing continued before the prefilled prompt value")
       dialog.clear()
       dialog.replace(() => (
         <FixedContextDialog
@@ -255,6 +276,127 @@ try {
       dialog.clear()
       await setup.flush()
       assert.equal(cancelledSubmissions, 0, "closed prompt still started its deferred confirmation")
+
+      dialog.replace(() => <DialogPrompt title="Superseded question" onConfirm={() => cancelledSubmissions++} />)
+      await setup.flush()
+      await setup.renderOnce()
+      setup.mockInput.pressKey("RETURN")
+      dialog.replace(() => <DialogPrompt title="Replacement question" />)
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(cancelledSubmissions, 0, "replaced prompt still started its deferred confirmation")
+      assert(setup.captureCharFrame().includes("Replacement question"), "stale confirmation closed the replacement")
+
+      let accepted = 0
+      dialog.replace(() => (
+        <DialogConfirm title="Original confirmation" message="Continue?" onConfirm={() => accepted++} />
+      ))
+      await setup.flush()
+      dialog.replace(() => <DialogPrompt title="New question" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(accepted, 0, "Enter invoked a superseded confirmation")
+      assert(setup.captureCharFrame().includes("New question"), "superseded confirmation closed the replacement")
+
+      dialog.replace(() => (
+        <DialogConfirm
+          title="Continue to the next dialog"
+          message="Continue?"
+          onConfirm={() => {
+            accepted++
+            dialog.replace(() => <DialogPrompt title="Follow-up question" />)
+          }}
+        />
+      ))
+      await setup.flush()
+      setup.mockInput.pressKey("RETURN")
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(accepted, 1, "confirmation fired more than once before the next render")
+      assert(setup.captureCharFrame().includes("Follow-up question"), "confirming closed the next dialog")
+
+      let selections = 0
+      const showPicker = () =>
+        dialog.replace(() => (
+          <DialogSelect
+            title="Choose an option"
+            options={[{ value: 1, title: "Select me" }]}
+            onSelect={() => selections++}
+          />
+        ))
+      showPicker()
+      await setup.flush()
+      setup.mockInput.pressArrow("down")
+      setup.mockInput.pressKey("RETURN")
+      pressEscape()
+      await setup.flush()
+      assert.equal(selections, 0, "dismissed picker still started its deferred selection")
+
+      selections = 0
+      showPicker()
+      await setup.flush()
+      setup.mockInput.pressArrow("down")
+      dialog.replace(() => <DialogPrompt title="Question after picker" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      assert.equal(selections, 0, "Enter invoked a superseded picker")
+      assert(setup.captureCharFrame().includes("Question after picker"), setup.captureCharFrame())
+
+      const alert = DialogAlert.show(dialog, "Original alert", "Read this")
+      await setup.flush()
+      dialog.replace(() => <DialogPrompt title="Question after alert" />)
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      await setup.renderOnce()
+      await alert
+      assert(setup.captureCharFrame().includes("Question after alert"), "Enter closed the alert replacement")
+
+      dialog.clear()
+      await setup.flush()
+      let closedBeforeRender = 0
+      dialog.replace(
+        () => <DialogPrompt title="Opened then dismissed" />,
+        () => closedBeforeRender++,
+      )
+      pressEscape()
+      await setup.flush()
+      assert.equal(dialog.stack.length, 0, "Escape did not dismiss a dialog queued in the same turn")
+      assert.equal(closedBeforeRender, 1, "the queued dialog did not close exactly once")
+
+      dialog.replace(() => <DialogPrompt title="Before backdrop press" />)
+      await setup.flush()
+      await setup.renderOnce()
+      await setup.mockMouse.pressDown(0, 0, MouseButton.LEFT)
+      dialog.replace(() => <DialogPrompt title="After backdrop press" />)
+      await setup.flush()
+      await setup.renderOnce()
+      await setup.mockMouse.release(0, 0, MouseButton.LEFT)
+      await setup.flush()
+      await setup.renderOnce()
+      assert(setup.captureCharFrame().includes("After backdrop press"), "a stale backdrop press closed a new dialog")
+
+      for (const [key, expected] of [
+        ["RETURN", true],
+        ["RIGHT", false],
+        ["DISMISS", undefined],
+      ] as const) {
+        const choice = DialogConfirm.show(dialog, "Choose an action", "Continue?")
+        await setup.flush()
+        if (key === "RIGHT") {
+          setup.mockInput.pressArrow("right")
+          setup.mockInput.pressKey("RETURN")
+        } else if (key === "DISMISS") {
+          setup.mockInput.pressKey("c", { ctrl: true })
+        } else {
+          setup.mockInput.pressKey(key)
+        }
+        await setup.flush()
+        assert.equal(dialog.stack.length, 0, `${key} left the confirmation open`)
+        assert.equal(await choice, expected, `${key} returned the wrong confirmation result`)
+      }
     } finally {
       setup.renderer.destroy()
     }

@@ -2,6 +2,7 @@ import type { ChildProcess } from "child_process"
 import { StringDecoder } from "string_decoder"
 import { BackgroundOutputSpool } from "./background-output-spool"
 import { safeUtf8PrefixLength } from "./bash-helpers"
+import { BASH_PIPE_DRAIN_MS, closeBashPipesAfterDrain } from "./bash-process-cleanup"
 import { Log } from "../util/log"
 import { Shell } from "@/shell/shell"
 import { Bus } from "@/bus"
@@ -65,6 +66,7 @@ export namespace BackgroundShell {
     spool: BackgroundOutputSpool
     exited: boolean
     killRequested: boolean
+    killPending?: Promise<void>
     onExited?: () => void
     observers: Set<Observer>
     observerBacklog: Array<{ stream: OutputStream; text: string }>
@@ -194,7 +196,7 @@ export namespace BackgroundShell {
     const appendText = (stream: OutputStream, text: string) => {
       if (!text || entry.status !== "running" || shells.get(id) !== entry) return
       entry.spool.append(text)
-      if (entry.observers.size === 0 && !entry.observerBacklogReplayed) {
+      if (!entry.observerBacklogReplayed) {
         const remaining = Math.min(
           MAX_OBSERVER_BACKLOG_BYTES - entry.observerBacklogBytes,
           MAX_GLOBAL_OBSERVER_BYTES - observerBytes,
@@ -226,6 +228,7 @@ export namespace BackgroundShell {
     // the boundary. StringDecoder buffers the partial sequence instead.
     const stdoutDecoder = input.outputDecoders?.stdout ?? new StringDecoder("utf8")
     const stderrDecoder = input.outputDecoders?.stderr ?? new StringDecoder("utf8")
+    let outputDrainTimedOut = false
     proc.stdout?.on("data", (chunk: Buffer) => appendText("stdout", stdoutDecoder.write(chunk)))
     proc.stderr?.on("data", (chunk: Buffer) => appendText("stderr", stderrDecoder.write(chunk)))
 
@@ -239,18 +242,15 @@ export namespace BackgroundShell {
 
     proc.once("exit", () => {
       entry.exited = true
-      // Grandchildren spawned by the command inherit the pipe FDs and can
-      // hold 'close' open indefinitely; destroy after one I/O cycle so the
-      // streams drain, mirroring the foreground bash path.
-      setImmediate(() => {
-        proc.stdout?.destroy()
-        proc.stderr?.destroy()
+      closeBashPipesAfterDrain(proc, () => {
+        outputDrainTimedOut = true
+        entry.spool.markDropped()
       })
     })
 
     proc.once("close", () => {
-      appendText("stdout", stdoutDecoder.end())
-      appendText("stderr", stderrDecoder.end())
+      if (!outputDrainTimedOut || proc.stdout?.readableEnded) appendText("stdout", stdoutDecoder.end())
+      if (!outputDrainTimedOut || proc.stderr?.readableEnded) appendText("stderr", stderrDecoder.end())
       const status = entry.killRequested ? "killed" : proc.exitCode === 0 ? "completed" : "failed"
       finish(entry, status, proc.exitCode)
       // Best-effort UX: the close event can fire outside the Instance async
@@ -286,9 +286,10 @@ export namespace BackgroundShell {
       }
     })
 
-    proc.once("error", (error) => {
+    proc.on("error", (error) => {
       appendText("stderr", `\n[background shell error] ${error instanceof Error ? error.message : String(error)}`)
-      finish(entry, "failed", proc.exitCode)
+      // A failed signal or other child error does not prove the process
+      // exited. Node also emits close after a failed spawn.
     })
 
     log.info("background shell started", { id, pid: proc.pid, sessionID: input.sessionID })
@@ -395,13 +396,17 @@ export namespace BackgroundShell {
     expireFinished()
     const entry = shells.get(id)
     if (!entry || entry.sessionID !== sessionID) return undefined
+    return observeEntry(entry, observer, true)
+  }
 
+  function observeEntry(entry: Entry, observer: Observer, replayBacklog: boolean): () => void {
+    const { id } = entry
     entry.observers.add(observer)
-    if (!entry.observerBacklogReplayed) {
+    if (replayBacklog && observer.onOutput && !entry.observerBacklogReplayed) {
       entry.observerBacklogReplayed = true
       for (const chunk of entry.observerBacklog) {
         try {
-          observer.onOutput?.(chunk.stream, chunk.text)
+          observer.onOutput(chunk.stream, chunk.text)
         } catch (error) {
           log.warn("background shell observer backlog failed", {
             id,
@@ -412,7 +417,7 @@ export namespace BackgroundShell {
       clearBacklog(entry)
       if (entry.observerBacklogDropped) {
         try {
-          observer.onOutput?.(
+          observer.onOutput(
             "stderr",
             "\n[background observer replay truncated or expired; inspect bash_output integrity]\n",
           )
@@ -453,7 +458,10 @@ export namespace BackgroundShell {
     opts: { signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<"completed" | "timeout"> {
     if (opts.signal?.aborted) throw abortError()
-    const running = list(sessionID).filter((entry) => entry.status === "running" && entry.persistent !== true)
+    expireFinished()
+    const running = [...shells.values()].filter(
+      (entry) => entry.sessionID === sessionID && entry.status === "running" && !entry.persistent,
+    )
     if (running.length === 0) return "completed"
     if (opts.timeoutMs !== undefined && opts.timeoutMs <= 0) return "timeout"
 
@@ -482,25 +490,19 @@ export namespace BackgroundShell {
       }
 
       for (const shell of running) {
-        const unsubscribe = observe(shell.id, sessionID, {
-          onExit: () => {
-            remaining -= 1
-            if (remaining <= 0) settle()
+        const unsubscribe = observeEntry(
+          shell,
+          {
+            onExit: () => {
+              remaining -= 1
+              if (remaining <= 0) settle()
+            },
           },
-        })
-        if (unsubscribe) {
-          unsubscribers.push(unsubscribe)
-          // observe can call onExit synchronously for an already-finished
-          // entry, which settles before this unsubscriber is registered.
-          if (settled) unsubscribe()
-        } else {
-          // The shell was forgotten between the snapshot and observe, so it
-          // cannot produce another exit callback.
-          remaining -= 1
-          if (remaining <= 0) settle()
-        }
+          false,
+        )
+        unsubscribers.push(unsubscribe)
+        if (settled) unsubscribe()
       }
-      if (!settled && remaining <= 0) settle()
     })
     if (opts.signal?.aborted) throw abortError()
     return timedOut ? "timeout" : "completed"
@@ -537,12 +539,16 @@ export namespace BackgroundShell {
         opts.signal?.addEventListener("abort", onAbort, { once: true })
         // Ignore already-consumed observer backlog so a second wait is not
         // woken by output read() already returned. Only future output/exit.
-        unsub = observe(id, sessionID, {
-          onOutput: () => {
-            if (entry.spool.unreadBytes > 0 || entry.spool.integrity === "storage_error") settle()
+        unsub = observeEntry(
+          entry,
+          {
+            onOutput: () => {
+              if (entry.spool.unreadBytes > 0 || entry.spool.integrity === "storage_error") settle()
+            },
+            onExit: () => settle(),
           },
-          onExit: () => settle(),
-        })
+          false,
+        )
         if (settled) unsub?.()
       })
       if (opts.signal?.aborted) throw abortError()
@@ -629,18 +635,17 @@ export namespace BackgroundShell {
         cleanup()
         resolve(false)
       }
+      timer = setTimeout(() => {
+        cleanup()
+        resolve(true)
+      }, opts.flushTimeoutMs ?? STDIN_FLUSH_TIMEOUT_MS)
       try {
         if (opts.eof) stdin.end(data, done)
         else stdin.write(data, done)
       } catch (error) {
         // Write-after-exit can also fail synchronously (ERR_STREAM_DESTROYED).
         fail(error)
-        return
       }
-      timer = setTimeout(() => {
-        cleanup()
-        resolve(true)
-      }, opts.flushTimeoutMs ?? STDIN_FLUSH_TIMEOUT_MS)
     })
     return { info: toInfo(entry), pending }
   }
@@ -651,26 +656,53 @@ export namespace BackgroundShell {
     if (!entry) return undefined
     if (sessionID !== undefined && entry.sessionID !== sessionID) return undefined
     if (entry.status === "running") {
-      entry.killRequested = true
-      const proc = entry.proc!
-      await Shell.killTree(proc, { exited: () => entry.exited })
-      finish(entry, "killed", proc.exitCode)
+      entry.killPending ??= terminate(entry).finally(() => {
+        entry.killPending = undefined
+      })
+      await entry.killPending
     }
     return toInfo(entry)
   }
 
+  async function terminate(entry: Entry) {
+    entry.killRequested = true
+    const proc = entry.proc!
+    try {
+      await Shell.killTree(proc, { exited: () => entry.exited })
+      if (entry.status === "running" && (proc.pid || entry.exited)) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer)
+            proc.off("close", done)
+            resolve()
+          }
+          const timer = setTimeout(done, BASH_PIPE_DRAIN_MS)
+          proc.once("close", done)
+        })
+        if (entry.status === "running") {
+          if (!entry.exited)
+            throw new Error(`Background shell "${entry.id}" did not exit after termination was requested.`)
+          entry.spool.markDropped()
+        }
+      }
+      finish(entry, "killed", proc.exitCode)
+    } finally {
+      if (entry.status === "running") entry.killRequested = false
+    }
+  }
+
   /** Kill and forget every shell belonging to a session (used on session removal). */
   export async function killForSession(sessionID: string): Promise<void> {
-    for (const entry of [...shells.values()]) {
-      if (entry.sessionID !== sessionID) continue
-      if (entry.status === "running") {
-        entry.killRequested = true
-        const proc = entry.proc!
-        await Shell.killTree(proc, { exited: () => entry.exited }).catch(() => undefined)
-        finish(entry, "killed", proc.exitCode)
-      }
-      forget(entry)
-    }
+    const entries = [...shells.values()].filter((entry) => entry.sessionID === sessionID)
+    const results = await Promise.allSettled(
+      entries.map(async (entry) => {
+        await kill(entry.id, sessionID)
+        forget(entry)
+      }),
+    )
+    const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
+    if (failures.length > 0)
+      throw new AggregateError(failures, `Failed to terminate background shells for ${sessionID}`)
   }
 
   export function retentionStatsForTests() {

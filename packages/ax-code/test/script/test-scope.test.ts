@@ -1,9 +1,17 @@
 import path from "node:path"
 import { expect, test } from "vitest"
-import { testScanDirectory, testScope } from "../../script/test-scope"
+import { testFileList, testScanDirectory, testScope } from "../../script/test-scope"
 
 const root = path.resolve("scope-fixture")
 const excluded = ["test/cli/tui/excluded.test.ts", "test/live.test.ts"]
+
+test("round-trips test paths containing commas and accepts legacy file lists", () => {
+  const files = ["test/name,with comma.test.ts", "test/other.test.ts"]
+  const result = testScope({ root, excluded, files: testFileList(JSON.stringify(files)) })
+  expect(result.include).toEqual(files)
+  expect(testFileList("test/first.test.ts, test/second.test.ts")).toEqual(["test/first.test.ts", "test/second.test.ts"])
+  expect(() => testFileList("[1]")).toThrow("AX_TEST_FILES")
+})
 test("rebases scanned test patterns and exclusions together", () => {
   const base = testScope({ root, excluded })
   expect(base.include).toEqual(["test/**/*.test.{ts,tsx}"])

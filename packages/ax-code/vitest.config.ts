@@ -4,7 +4,7 @@ import { transform as esbuildTransform } from "esbuild"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { defaultExcludedTests } from "./script/test-group"
-import { testScanDirectory, testScope } from "./script/test-scope"
+import { testFileList, testScanDirectory, testScope } from "./script/test-scope"
 import { sanitizeAxCodeEnv } from "./test/support/sanitize-env"
 
 // Sanitize inherited AX_CODE_* runtime flags at config-evaluation time, in
@@ -66,11 +66,7 @@ const forceEsbuildTs: Plugin = {
 }
 
 // Exact file list from the group runners (test-groups.ts / test-ci.ts), if any.
-const includeFiles = process.env.AX_TEST_FILES
-  ? process.env.AX_TEST_FILES.split(",")
-      .map((file) => file.trim())
-      .filter(Boolean)
-  : undefined
+const includeFiles = testFileList(process.env.AX_TEST_FILES)
 
 const scope = testScope({
   root: dir,

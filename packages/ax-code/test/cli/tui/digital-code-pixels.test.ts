@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { inflateSync } from "node:zlib"
 import {
   advanceDigitalCode,
@@ -151,6 +151,27 @@ describe("Digital Code pixel transport", () => {
     player.dispose()
     player.draw(input)
     expect(writes).toHaveLength(3)
+  })
+
+  test("resizing rain preserves the playback's brightness and mutation clock", () => {
+    const writes: string[] = []
+    const player = digitalCodePixelPlayer((data) => writes.push(data))
+    const random = vi.spyOn(Math, "random").mockImplementation(seeded(1))
+    const input = { width: 160, height: 100, columns: 20, rows: 10, direction: "up" as const }
+    try {
+      for (let frame = 0; frame < 15; frame++) player.draw(input)
+      const resized = { ...input, width: 192, columns: 24 }
+      random.mockImplementation(seeded(2))
+      player.draw(resized)
+      const expected = createDigitalCodePixels(resized.width, resized.height, resized.direction, seeded(2))
+      expected.tick = 15
+      const packets = [...writes.at(-1)!.matchAll(/\x1b_G[^;]*;([A-Za-z0-9+/=]+)\x1b\\/g)]
+      const actual = inflateSync(Buffer.from(packets.map((packet) => packet[1]).join(""), "base64"))
+      expect(actual.equals(renderDigitalCodePixels(expected))).toBe(true)
+    } finally {
+      random.mockRestore()
+      player.dispose()
+    }
   })
 
   test("cleans both image IDs after a partially written replacement throws", () => {

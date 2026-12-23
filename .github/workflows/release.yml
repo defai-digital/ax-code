@@ -105,7 +105,7 @@ jobs:
         with:
           checkout: "false"
 
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Security scan
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
@@ -154,30 +154,31 @@ jobs:
       - name: Run AX Code self-scan
         run: pnpm run check:self-scan -- --summary-only
 
-      # The ax-code CI shards already cover this SHA on a normal tag.
-      # A missing, cancelled, or failed shard still runs the suite here.
-      - name: Decide whether deterministic tests already passed
-        id: deterministic
+      # Reuse successful same-commit CI evidence for each independent suite.
+      - name: Find passing CI suites for the release commit
+        id: test-evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          if ! tsv="$(gh api --paginate "repos/${{ github.repository }}/commits/${sha}/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, (.conclusion // ""), (.completed_at // .started_at // "")] | @tsv')"; then
-            echo "Could not read check runs for ${sha}; running deterministic tests."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if printf '%s\n' "$tsv" | node --experimental-strip-types script/ci-release-deterministic-skip.ts; then
-            echo "Deterministic shards already passed for ${sha}."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+          if tsv="$(gh api --paginate "repos/${{ github.repository }}/commits/${sha}/check-runs?per_page=100&filter=all" --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, .status, (.conclusion // ""), (.completed_at // .started_at // "")] | @tsv')" &&
+            evidence="$(printf '%s\n' "$tsv" | node --experimental-strip-types script/ci-release-deterministic-skip.ts)" &&
+            [ -n "$evidence" ]; then
+            printf '%s\n' "$evidence" >> "$GITHUB_OUTPUT"
           else
-            echo "Deterministic shards are missing or not green for ${sha}; running them."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Could not establish test evidence for ${sha}; running both test suites."
+            printf '%s\n' "skip_deterministic=false" "skip_runtime=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Test
-        if: steps.deterministic.outputs.skip != 'true'
+      - name: Run runtime contracts without retries
+        if: steps.test-evidence.outputs.skip_runtime != 'true'
+        env:
+          AX_TEST_MAX_WORKERS: "2"
+        run: pnpm --dir packages/ax-code run test:ci -- runtime-contract --rerun-on-fail 0 --dir ../../.internal/reports/testing/runtime-contract
+
+      - name: Run deterministic tests
+        if: steps.test-evidence.outputs.skip_deterministic != 'true'
         run: pnpm --dir packages/ax-code run test:ci -- deterministic --rerun-on-fail 1
         env:
           NODE_OPTIONS: --max-old-space-size=6144
@@ -192,12 +193,15 @@ jobs:
           AX_CODE_DISABLE_MODELS_FETCH: "1"
           AX_CODE_DISABLE_SHARE: "true"
 
-      - name: Upload deterministic test report
-        if: always()
+      - name: Upload release test reports
+        if: always() && (steps.test-evidence.outputs.skip_deterministic != 'true' || steps.test-evidence.outputs.skip_runtime != 'true')
         uses: actions/upload-artifact@v7
         with:
-          name: ax-code-deterministic-test-report
-          path: .internal/reports/testing/junit/
+          name: ax-code-release-test-reports
+          path: |
+            .internal/reports/testing/junit/
+            .internal/reports/testing/runtime-contract/
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
 

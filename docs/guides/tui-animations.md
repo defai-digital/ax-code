@@ -2,7 +2,7 @@
 
 Status: Active
 Scope: TUI opening and ending animations and rendering fallbacks
-Last reviewed: 2026-11-28
+Last reviewed: 2026-11-29
 Owner: AX Code TUI maintainers
 
 See [Terminal rendering](terminal-rendering.md) for automatic terminal profiles,
@@ -20,13 +20,13 @@ Scenes with edge labels or a tightly framed subject (Racing, Mahjong, and
 Sanguozhi) hold their full composition. Singapore and Dinosaur stay inside their
 shallow 3.5% zoom cap. The text fallback is unchanged.
 
-The pixel transport is bounded to 1920x1080. Illustrated scenes start within a
-1280x720 pixel budget at 16:9; smaller windows keep their native raster. During
-the fade-in, the player can reduce resolution to fit the rendering budget.
-It then holds the selected detail level for the visible shot, unless sustained
-severe stalls require another reduction. A resize starts fresh. Actual clarity
-and frame rate depend on the machine and terminal; the maximum transport size
-is not a promise of native 1080p animation.
+The pixel transport is bounded to 1920x1080. Illustrated scenes start at that
+frame's native raster. During the fade-in, the player can reduce resolution to
+fit the rendering budget. It then holds the selected detail level for the
+visible shot, unless sustained severe stalls require another reduction. A
+resize starts fresh. Actual clarity and frame rate depend on the machine and
+terminal. A larger window is still painted at most 1920x1080, and slow frames
+can drop further.
 
 The pairs are:
 

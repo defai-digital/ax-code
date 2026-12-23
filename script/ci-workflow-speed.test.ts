@@ -139,6 +139,23 @@ describe("CI workflow speed policy", () => {
     expect(lane).not.toContain("test:ci -- deterministic")
   })
 
+  test("CI runs the risk inventory once and builds PTY only in jobs that exercise it", () => {
+    expect(ci.match(/pnpm --dir packages\/ax-code run test:risk/g)).toHaveLength(1)
+    expect(workflowJob(ci, "checks")).toContain("run test:risk")
+    for (const job of ["checks", "deterministic", "runtime-contract", "quarantine"]) {
+      const lane = workflowJob(ci, job)
+      expect(lane).toContain("pnpm install --frozen-lockfile --ignore-scripts")
+      expect(lane).not.toContain("rebuild-node-pty.mjs")
+    }
+    for (const job of ["integration", "tui-node26-smoke", "windows-snapshot"]) {
+      const lane = workflowJob(ci, job)
+      expect(lane).toContain("pnpm install --frozen-lockfile --ignore-scripts")
+      expect(lane).toContain("rebuild-node-pty.mjs")
+    }
+    expect(workflowJob(ci, "tui-node26-smoke")).not.toContain("AX_TEST_FILES:")
+    expect(workflowJob(ci, "live")).toBeUndefined()
+  })
+
   test("runtime contracts run in a bounded lane with their own report and no retries", () => {
     const lane = workflowJob(ci, "runtime-contract")
     expect(lane).toBeDefined()
@@ -175,7 +192,10 @@ describe("CI workflow speed policy", () => {
     expect(lane).not.toContain("AX_CODE_TUI_NODE26_SMOKE")
     expect(lane).toContain('node-version: "26"')
     expect(lane).toContain("pnpm install --frozen-lockfile")
+    expect(lane).toContain("setup:cli -- --source --override-homebrew")
     expect(lane).toContain("tui:startup-smoke")
+    expect(lane).toContain("--timeout-ms 45000")
+    expect(lane).toContain("path: .tmp/tui-startup-smoke/debug/")
   })
 
   test("GitHub automation remains Node and pnpm only", () => {
@@ -196,7 +216,9 @@ describe("CI workflow speed policy", () => {
     const decision = release.indexOf("script/ci-release-deterministic-skip.ts")
     expect(decision).toBeGreaterThan(scan)
     expect(deterministic).toBeGreaterThan(decision)
-    expect(release).toContain("steps.deterministic.outputs.skip != 'true'")
+    expect(release).toContain("steps.test-evidence.outputs.skip_deterministic != 'true'")
+    expect(release).toContain("steps.test-evidence.outputs.skip_runtime != 'true'")
+    expect(release).toContain("test:ci -- runtime-contract --rerun-on-fail 0")
     expect(release).toContain("checks: read")
   })
 

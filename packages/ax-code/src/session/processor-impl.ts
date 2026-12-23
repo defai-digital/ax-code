@@ -659,7 +659,7 @@ export namespace SessionProcessor {
             .catch(() => "interactive"))
         while (true) {
           blocked = false
-          let currentText: MessageV2.TextPart | undefined
+          const textParts = new Map<string, MessageV2.TextPart>()
           let reasoningMap: Record<string, MessageV2.ReasoningPart> = {}
           const emptyAttemptParts = new Set<PartID>()
           const finalizeBufferedPart = (
@@ -1856,8 +1856,9 @@ export namespace SessionProcessor {
                   }
                   break
 
-                case "text-start":
-                  currentText = {
+                case "text-start": {
+                  if (textParts.has(value.id)) break
+                  const currentText: MessageV2.TextPart = {
                     ...partBase(),
                     type: "text",
                     text: "",
@@ -1866,28 +1867,32 @@ export namespace SessionProcessor {
                     },
                     metadata: value.providerMetadata,
                   }
+                  textParts.set(value.id, currentText)
                   emptyAttemptParts.add(currentText.id)
                   await partWriteBatcher.forceImmediate(currentText)
                   break
+                }
 
-                case "text-delta":
+                case "text-delta": {
+                  const currentText = textParts.get(value.id)
+                  if (!currentText) break
                   // Same as reasoning-delta: never trim() the accumulated text per delta.
                   const textNonBlank = value.text.trim().length > 0
                   if (textNonBlank) replayUnsafe = true
-                  if (currentText) {
-                    const offset = currentText.text.length
-                    currentText.text += value.text
-                    if (textNonBlank) emptyAttemptParts.delete(currentText.id)
-                    guardStreamOutput(currentText, value.text)
-                    if (value.providerMetadata) currentText.metadata = value.providerMetadata
-                    deltaBatcher.push(currentText.id, value.text, offset)
-                    // Coalesce progress snapshots so multi-KB streams do not
-                    // issue one DB write per provider delta (PERF-05).
-                    partWriteBatcher.schedule({ ...currentText })
-                  }
+                  const offset = currentText.text.length
+                  currentText.text += value.text
+                  if (textNonBlank) emptyAttemptParts.delete(currentText.id)
+                  guardStreamOutput(currentText, value.text)
+                  if (value.providerMetadata) currentText.metadata = value.providerMetadata
+                  deltaBatcher.push(currentText.id, value.text, offset)
+                  // Coalesce progress snapshots so multi-KB streams do not
+                  // issue one DB write per provider delta (PERF-05).
+                  partWriteBatcher.schedule({ ...currentText })
                   break
+                }
 
-                case "text-end":
+                case "text-end": {
+                  const currentText = textParts.get(value.id)
                   if (currentText) {
                     deltaBatcher.flush()?.catch((err) => log.warn("delta flush failed", { error: err }))
                     currentText.text = currentText.text.trimEnd()
@@ -1930,9 +1935,10 @@ export namespace SessionProcessor {
                     if (value.providerMetadata) currentText.metadata = value.providerMetadata
                     stepParts.push({ type: "text", text: currentText.text })
                     await partWriteBatcher.forceImmediate(currentText)
+                    textParts.delete(value.id)
                   }
-                  currentText = undefined
                   break
+                }
 
                 case "finish":
                   receivedFinish = true
@@ -1948,11 +1954,8 @@ export namespace SessionProcessor {
                 // Make the in-flight parts durable before the first await: a
                 // slow delta subscriber can hold up the flush below for long.
                 // See `persistEarly` for why the writes are silent.
-                if (currentText) {
-                  finalizeBufferedPart(currentText, { overwriteEndTime: false })
-                  persistEarly(currentText)
-                }
-                for (const part of Object.values(reasoningMap)) {
+                const bufferedParts = [...textParts.values(), ...Object.values(reasoningMap)]
+                for (const part of bufferedParts) {
                   finalizeBufferedPart(part, { overwriteEndTime: false })
                   persistEarly(part)
                 }
@@ -1966,7 +1969,7 @@ export namespace SessionProcessor {
                 await partWriteBatcher.flush().catch(() => undefined)
                 // The delta batch has settled. Publish the authoritative
                 // snapshots (see `announceFinal`).
-                for (const part of [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)]) {
+                for (const part of bufferedParts) {
                   announceFinal(part)
                 }
                 // Reset error pattern tracker on compaction — the context
@@ -2084,7 +2087,9 @@ export namespace SessionProcessor {
                   log.warn("failed to remove empty part before retry", { error, partID })
                 }
               }
-              if (currentText && currentText.text.trim().length === 0) currentText = undefined
+              for (const [id, part] of textParts) {
+                if (part.text.trim().length === 0) textParts.delete(id)
+              }
               for (const [id, part] of Object.entries(reasoningMap)) {
                 if (part.text.trim().length === 0) delete reasoningMap[id]
               }
@@ -2253,7 +2258,7 @@ export namespace SessionProcessor {
           // parts the compaction exit already announced are final and stay as
           // announced: they are neither finalized again nor written again.
           const finalizeOverwrite = { overwriteEndTime: streamErrored }
-          const finalizedParts = [...(currentText ? [currentText] : []), ...Object.values(reasoningMap)].filter(
+          const finalizedParts = [...textParts.values(), ...Object.values(reasoningMap)].filter(
             (part) => !announcedFinalParts.has(part.id),
           )
           // Persist the finalized values before the first await, so the reply

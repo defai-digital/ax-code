@@ -1,5 +1,5 @@
 import path from "path"
-import { check, list, pick } from "./test-group"
+import { check, ciGroups, list, pick } from "./test-group"
 import { exists, readText, writeText } from "./fs-compat"
 
 const risk = {
@@ -23,16 +23,10 @@ const risk = {
   migration: ["test/cli/boot.test.ts", "test/storage/json-migration.test.ts"],
 } satisfies Record<string, string[]>
 
-function line(name: string, files: string[], live: Set<string>) {
-  const det = files.filter((file) => !live.has(file)).length
-  const dyn = files.filter((file) => live.has(file)).length
-  return `- ${name}: ${files.length} files (${det} deterministic, ${dyn} live)`
-}
-
 async function main() {
   const all = await list()
   check(all)
-  const live = new Set(pick(all, "live"))
+  const groups = [...ciGroups, "live"].map((group) => ({ group, files: new Set(pick(all, group)) }))
   const miss = Object.values(risk)
     .flat()
     .filter((file) => !all.includes(file))
@@ -41,7 +35,13 @@ async function main() {
   const out = [] as string[]
   out.push("## ax-code risk map")
   out.push("")
-  for (const [name, files] of Object.entries(risk)) out.push(line(name, files, live))
+  for (const [name, files] of Object.entries(risk)) {
+    const counts = groups.flatMap(({ group, files: members }) => {
+      const count = files.filter((file) => members.has(file)).length
+      return count ? [`${count} ${group}`] : []
+    })
+    out.push(`- ${name}: ${files.length} files (${counts.join(", ")})`)
+  }
   out.push("")
   out.push("Files:")
   for (const [name, files] of Object.entries(risk)) {

@@ -18,7 +18,6 @@ import {
 import {
   SCENE_FRAME_BUDGET_MS,
   SCENE_MIN_QUALITY,
-  SCENE_PIXEL_BUDGET,
   digitalCodePixelPlayer,
   finishScenePixels,
   nextSceneQuality,
@@ -295,20 +294,15 @@ describe("cinema finishing pass", () => {
 })
 
 describe("scene raster budget", () => {
-  test("caps the starting raster at the pixel budget", () => {
+  test("starts at the frame size up to the 1920x1080 transport", () => {
     expect(sceneQualityCeiling(640, 360)).toBe(1)
-    const ceiling = sceneQualityCeiling(1920, 1080)
-    const size = sceneRasterSize(1920, 1080, ceiling)
-    expect(size.width * size.height).toBeLessThanOrEqual(SCENE_PIXEL_BUDGET)
-    expect(size.width % 2).toBe(0)
-    expect(size.height % 2).toBe(0)
-  })
-
-  test("starts a 1920x1080 window at a bounded 720p raster", () => {
-    expect(SCENE_PIXEL_BUDGET).toBe(1280 * 720)
-    expect(sceneRasterSize(1920, 1080, sceneQualityCeiling(1920, 1080))).toEqual({ width: 1280, height: 720 })
-    // Smaller windows keep their native size; the budget never upscales.
+    expect(sceneQualityCeiling(1920, 1080)).toBe(1)
+    expect(sceneRasterSize(1920, 1080, sceneQualityCeiling(1920, 1080))).toEqual({ width: 1920, height: 1080 })
     expect(sceneRasterSize(1280, 720, sceneQualityCeiling(1280, 720))).toEqual({ width: 1280, height: 720 })
+    const oversized = sceneRasterSize(3840, 2160, sceneQualityCeiling(3840, 2160))
+    expect(oversized.width * oversized.height).toBeLessThanOrEqual(1920 * 1080)
+    expect(oversized.width % 2).toBe(0)
+    expect(oversized.height % 2).toBe(0)
   })
 
   test("shrinks slow frames, grows fast ones, and stays inside its limits", () => {
@@ -320,6 +314,27 @@ describe("scene raster budget", () => {
     expect(fast).toBeGreaterThan(0.5)
     expect(nextSceneQuality({ quality: 0.8, ceiling: 0.8, costMs: 1 })).toBe(0.8)
     expect(nextSceneQuality({ quality: 0.7, ceiling: 1, costMs: SCENE_FRAME_BUDGET_MS })).toBe(0.7)
+  })
+
+  test("preserves the aspect ratio of a one-row terminal when scaling the raster", () => {
+    expect(sceneRasterSize(160, 16, 0.5)).toEqual({ width: 80, height: 8 })
+    const writes: string[] = []
+    const player = digitalCodePixelPlayer((data) => writes.push(data), { now: () => 0 })
+    try {
+      player.draw({
+        width: 160,
+        height: 10,
+        columns: 20,
+        rows: 1,
+        direction: "down",
+        style: "castle-day",
+        elapsedMs: 250,
+      })
+      expect(writes[0]).toContain("s=160,v=10,")
+      expect(writes[0]).toContain("c=20,r=1,")
+    } finally {
+      player.dispose()
+    }
   })
 
   test("the player sends smaller scene rasters when frames run over budget", () => {
@@ -343,6 +358,38 @@ describe("scene raster budget", () => {
     expect(sizes.at(-1)!).toBeLessThan(640)
     expect(sizes.at(-1)!).toBeGreaterThanOrEqual(640 * SCENE_MIN_QUALITY - 2)
     player.dispose()
+  })
+
+  test("the player can make its first quality adjustment after a slow fade-in", () => {
+    let clock = 0
+    const widths: number[] = []
+    const frameCost = 70
+    const player = digitalCodePixelPlayer(
+      (data) => {
+        const header = /a=T,f=24,o=z,s=(\d+),v=(\d+),/.exec(data)
+        if (header) widths.push(Number(header[1]))
+        clock += frameCost
+      },
+      { now: () => clock, move: CINEMA_STILL },
+    )
+    try {
+      for (let frame = 0; frame < 5; frame++) {
+        player.draw({
+          width: 320,
+          height: 180,
+          columns: 80,
+          rows: 24,
+          direction: "down",
+          style: "castle-day",
+          elapsedMs: clock,
+          durationMs: 3000,
+        })
+      }
+      expect(widths.slice(0, 4)).toEqual([320, 320, 320, 320])
+      expect(widths[4]).toBeLessThan(320)
+    } finally {
+      player.dispose()
+    }
   })
 
   test("a scene drawn without an injected move uses its authored camera", () => {
@@ -460,7 +507,12 @@ test("the raster stops breathing after the fade but still responds to sustained 
   draw(1700, 150)
   draw(1900, 150)
   draw(2100, 30)
-  expect(widths.at(-1)!).toBeLessThan(settled)
+  const reduced = widths.at(-1)!
+  expect(reduced).toBeLessThan(settled)
+  draw(2300, 70)
+  draw(2500, 150)
+  draw(2700, 30)
+  expect(widths.at(-1)).toBe(reduced)
   player.draw({
     width: 400,
     height: 200,
@@ -468,7 +520,7 @@ test("the raster stops breathing after the fade but still responds to sustained 
     rows: 25,
     direction: "down",
     style: "castle-day",
-    elapsedMs: 2200,
+    elapsedMs: 2800,
   })
   expect(widths.at(-1)).toBe(400)
   player.dispose()

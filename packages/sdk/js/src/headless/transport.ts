@@ -15,6 +15,26 @@ export type HeadlessTransportSubscribeOptions = {
   signal?: AbortSignal
 }
 
+/** Cancel an in-flight read before an async generator queues return/throw behind it. */
+export function createCancellableSubscription(
+  signal: AbortSignal | undefined,
+  start: (signal: AbortSignal) => AsyncGenerator<Event>,
+): AsyncGenerator<Event> {
+  const stop = new AbortController()
+  const subscription = start(signal ? AbortSignal.any([signal, stop.signal]) : stop.signal)
+  const end = subscription.return.bind(subscription)
+  const fail = subscription.throw.bind(subscription)
+  subscription.return = (value) => {
+    stop.abort()
+    return end(value)
+  }
+  subscription.throw = (error) => {
+    stop.abort()
+    return fail(error)
+  }
+  return subscription
+}
+
 /**
  * Transport-agnostic interface for headless runtime communication.
  *

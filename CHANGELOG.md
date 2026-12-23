@@ -6,6 +6,10 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+### Changed
+
+- Start opening and ending scene rasters at the frame size, up to 1920x1080, and still lower resolution when frames run slow.
+
 ## [7.31.12] - 2026-12-07
 
 ### Fixed

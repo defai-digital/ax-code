@@ -33,12 +33,15 @@ async function main() {
     {
       cwd: root,
       stdio: "inherit",
-      env: { ...process.env, AX_TEST_FILES: next.join(",") },
+      env: { ...process.env, AX_TEST_FILES: JSON.stringify(next) },
     },
   )
   const code: number = await new Promise((resolve) => {
     proc.on("exit", (value) => resolve(value ?? 1))
-    proc.on("error", () => resolve(1))
+    proc.on("error", (error) => {
+      console.error(`Could not start Vitest: ${error.message}`)
+      resolve(1)
+    })
   })
   process.exit(code)
 }

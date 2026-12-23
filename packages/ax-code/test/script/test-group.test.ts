@@ -6,19 +6,13 @@ import { check, ciGroups, list, pick } from "../../script/test-group"
 const repoRoot = path.resolve(import.meta.dirname, "../../../..")
 
 describe("test group classification", () => {
-  test("every offline file has a CI lane, with no duplicate integration contracts", async () => {
+  test("every offline file has exactly one primary Linux CI lane", async () => {
     const files = await list()
     const workflow = await readFile(path.join(repoRoot, ".github/workflows/ax-code-ci.yml"), "utf8")
     for (const group of ciGroups) expect(workflow).toContain(`test:ci -- ${group}`)
-    const automated = new Set(ciGroups.flatMap((group) => pick(files, group)))
+    const automated = ciGroups.flatMap((group) => pick(files, group))
     const live = new Set(pick(files, "live"))
-    expect(files.filter((file) => !automated.has(file) && !live.has(file))).toEqual([])
-    expect(pick(files, "integration").length).toBeGreaterThan(0)
-    for (const file of pick(files, "integration")) {
-      expect(pick(files, "runtime-contract")).not.toContain(file)
-      expect(pick(files, "deterministic")).not.toContain(file)
-      expect(live.has(file)).toBe(false)
-    }
+    expect(automated.sort()).toEqual(files.filter((file) => !live.has(file)))
     expect(pick(files, "integration")).toContain("test/server/session-messages.test.ts")
     expect(pick(files, "integration")).toContain("test/pty/pty-session.test.ts")
   })
@@ -41,6 +35,11 @@ describe("test group classification", () => {
         "test/tool/bash-strict-mode.test.ts",
         "test/permission/next.test.ts",
         "test/session/message-recovery.test.ts",
+        "test/script/node-launcher.test.ts",
+        "test/script/source-launcher.test.ts",
+        "test/tuimcp/controller.test.ts",
+        "test/tuimcp/endpoint.test.ts",
+        "test/tuimcp/mcp.test.ts",
       ]),
     )
     expect(contract).not.toContain("test/session/structured-output-integration.test.ts")
@@ -75,16 +74,16 @@ describe("test group classification", () => {
     ])
   })
 
-  test("keeps module-mocking tests out of same-process deterministic groups", () => {
+  test("runs the file-scoped native dispatch mock in the regular Vitest groups", () => {
     const files = [
       "test/code-intelligence/query-native-dispatch.test.ts",
       "test/code-intelligence/query.test.ts",
       "test/session/structured-output-integration.test.ts",
     ]
 
-    expect(pick(files, "e2e")).toContain("test/code-intelligence/query-native-dispatch.test.ts")
-    expect(pick(files, "deterministic")).not.toContain("test/code-intelligence/query-native-dispatch.test.ts")
-    expect(pick(files, "unit")).not.toContain("test/code-intelligence/query-native-dispatch.test.ts")
+    expect(pick(files, "e2e")).not.toContain("test/code-intelligence/query-native-dispatch.test.ts")
+    expect(pick(files, "deterministic")).toContain("test/code-intelligence/query-native-dispatch.test.ts")
+    expect(pick(files, "unit")).toContain("test/code-intelligence/query-native-dispatch.test.ts")
   })
 
   test("keeps quarantined heavy integration tests out of deterministic groups", () => {

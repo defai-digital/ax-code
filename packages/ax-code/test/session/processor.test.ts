@@ -474,6 +474,43 @@ describe("session.processor", () => {
     })
   })
 
+  test.each(["completed", "interrupted"] as const)("preserves interleaved text blocks when %s", async (outcome) => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const stream = successfulTextStream()
+        const events = stream.fullStream
+        stream.fullStream = (async function* () {
+          for await (const event of events) {
+            if (event.type === "text-start") {
+              yield { type: "text-start", id: "first" }
+              yield { type: "text-delta", id: "first", text: "First " }
+              yield { type: "text-start", id: "second" }
+              yield { type: "text-delta", id: "second", text: "Second " }
+              yield { type: "text-delta", id: "first", text: "block" }
+              yield { type: "text-delta", id: "second", text: "block" }
+              if (outcome === "interrupted") throw new Error("connection lost")
+              yield { type: "text-end", id: "second" }
+              yield { type: "text-end", id: "first" }
+            } else if (event.type !== "text-delta" && event.type !== "text-end") {
+              yield event
+            }
+          }
+        })()
+        const { processor, streamInput } = await createProcessorFixture(
+          tmp.path,
+          processorDependencies({ stream: async () => stream }),
+        )
+        expect(await processor.process(streamInput)).toBe(outcome === "completed" ? "continue" : "stop")
+        const saved = await MessageV2.get({ sessionID: streamInput.sessionID, messageID: processor.message.id })
+        const parts = saved.parts.filter((part) => part.type === "text")
+        expect(parts.map((part) => part.text)).toEqual(["First block", "Second block"])
+        expect(parts.every((part) => typeof part.time?.end === "number")).toBe(true)
+      },
+    })
+  })
+
   test.each(["image/png", "application/pdf"])(
     "keeps current user media and stops instead of answering after silently stripping it: %s",
     async (mime) => {
@@ -2719,6 +2756,7 @@ describe("session.processor", () => {
     await Instance.provide({
       directory: tmp.path,
       fn: async () => {
+        const failStream = Promise.withResolvers<void>()
         const { processor, streamInput } = await createProcessorFixture(
           tmp.path,
           processorDependencies({
@@ -2729,14 +2767,15 @@ describe("session.processor", () => {
                   yield { type: "start-step" }
                   yield { type: "text-start", id: "text_1" }
                   yield { type: "text-delta", id: "text_1", text: "partial answer" }
-                  // Long enough for the coalescing window to fire, so the
-                  // progress snapshot is dequeued and its write is in flight.
-                  await new Promise((resolve) => setTimeout(resolve, 400))
+                  // The test releases the error once the progress write is in flight.
+                  await failStream.promise
                   yield { type: "error", error: new Error("upstream disconnected") }
                 })(),
               }) as any,
           }),
         )
+        const track = vi.spyOn(Snapshot, "track").mockResolvedValue("tree")
+        const patch = vi.spyOn(Snapshot, "patch").mockResolvedValue({ hash: "", files: [] })
         const original = Session.updatePart.force
         let rejectProgress: ((error: Error) => void) | undefined
         // Set before cleanup starts: a progress write that reaches the mock
@@ -2759,25 +2798,29 @@ describe("session.processor", () => {
         // never surfaces as an unhandled rejection while the test waits.
         void pending.catch(() => undefined)
         try {
-          await vi.waitFor(() => expect(rejectProgress).toBeDefined())
+          await vi.waitFor(() => expect(rejectProgress).toBeDefined(), { timeout: 5000 })
           // The stream fails while the progress write is still in flight.
           // Finalization must wait for that write instead of persisting the
           // final value first and letting the stale one land after it.
-          await vi.waitFor(() => expect(processor.message.error).toBeDefined())
-          await new Promise((resolve) => setTimeout(resolve, 100))
+          failStream.resolve()
+          await vi.waitFor(() => expect(patch).toHaveBeenCalledWith("tree"), { timeout: 5000 })
+          expect(processor.message.error).toBeDefined()
           expect(processor.message.time.completed).toBeUndefined()
-          if ((await persistedText())?.type === "text") {
-            expect((await persistedText())?.time?.end).toBeUndefined()
-          }
+          const heldText = await persistedText()
+          expect(heldText).toMatchObject({ type: "text", text: "" })
+          expect(heldText?.type === "text" ? heldText.time?.end : undefined).toBeUndefined()
           rejectProgress!(new Error("SQLITE_IOERR: disk I/O error"))
           expect(await pending).toBe("stop")
         } finally {
           // Settle the held write and refuse new gates, so process() can finish
           // even after a failed assertion.
           tearingDown = true
+          failStream.resolve()
           rejectProgress?.(new Error("test teardown"))
           await pending.catch(() => undefined)
           force.mockRestore()
+          patch.mockRestore()
+          track.mockRestore()
         }
         // The reported failure did not skip the final transaction.
         expect(processor.message.time.completed).toBeTypeOf("number")

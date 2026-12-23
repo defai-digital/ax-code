@@ -29,12 +29,12 @@ describe("tui dialog action dispatch", () => {
     // synchronous onClose → resolve(undefined).
     expect(dialogConfirm).toContain("void Promise.resolve(action()).catch(fail)")
     expect(dialogConfirm).not.toMatch(/Promise\.resolve\(\)\s*\.then\(action\)/)
-    // The keyboard path runs the action before clearing the dialog.
-    const keyboardIndex = dialogConfirm.indexOf('if (evt.name === "return")')
-    expect(keyboardIndex).toBeGreaterThan(0)
-    const keyboardBlock = dialogConfirm.slice(keyboardIndex, keyboardIndex + 700)
-    const actionIndex = keyboardBlock.indexOf("runDialogConfirmAction")
-    const clearIndex = keyboardBlock.indexOf("dialog.clear()")
+    const submit = dialogConfirm.slice(
+      dialogConfirm.indexOf("function submit("),
+      dialogConfirm.indexOf("useKeyboard((evt)"),
+    )
+    const actionIndex = submit.indexOf("runDialogConfirmAction")
+    const clearIndex = submit.indexOf("dialog.clear()")
     expect(actionIndex).toBeGreaterThan(0)
     expect(clearIndex).toBeGreaterThan(actionIndex)
   })

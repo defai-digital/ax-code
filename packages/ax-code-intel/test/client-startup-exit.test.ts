@@ -66,6 +66,24 @@ test("a live server that drops its transport fails the handshake at once", async
   }
 })
 
+test("initialize reports a write failure through the request without an unhandled rejection", async () => {
+  await using tmp = await tmpdir()
+  const proc = node("setTimeout(() => {}, 60000)")
+  try {
+    await new Promise<void>((resolve) => proc.once("spawn", resolve))
+    // Keep the child alive while its input is unavailable. The RPC writer
+    // can hit this same state if the transport closes as a write is queued.
+    proc.stdin.destroy()
+    const error = await failure(LSPClient.create({ serverID: "fake", server: { process: proc }, root: tmp.path }))
+    expect(LSPClient.InitializeError.isInstance(error)).toBe(true)
+    expect(error.cause).toMatchObject({ message: "language server connection closed before completing initialize" })
+    expect(proc.exitCode).toBeNull()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  } finally {
+    proc.kill("SIGKILL")
+  }
+})
+
 // Windows has no signals: the same death is reported as an exit code.
 test.skipIf(process.platform === "win32")("a server killed by a signal reports the signal", async () => {
   await using tmp = await tmpdir()
