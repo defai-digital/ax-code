@@ -181,12 +181,31 @@ describe("recover undo history", () => {
   })
   test("Restore confirmation consumes Enter before refocusing the prompt", () => {
     const source = readFileSync(new URL("../../../src/cli/tui/ui/dialog-confirm.tsx", import.meta.url), "utf8")
-    const start = source.indexOf("  useKeyboard((evt) => {")
+    const start = source.indexOf("  function submit(")
     const end = source.indexOf("  return (", start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
     const body = transformSync(source.slice(start, end), { loader: "ts" }).code
-    let handler!: (event: any) => void
     const events: string[] = []
-    new Function("useKeyboard", "store", "props", "runDialogConfirmAction", "dialog", "setStore", "t", body)(
+    const enter = {
+      name: "return",
+      preventDefault: () => events.push("prevent"),
+      stopPropagation: () => events.push("stop"),
+    }
+    let handler!: (event: typeof enter) => void
+    new Function(
+      "useKeyboard",
+      "store",
+      "props",
+      "runDialogConfirmAction",
+      "dialog",
+      "setStore",
+      "t",
+      "isCurrent",
+      "ready",
+      "submitted",
+      body,
+    )(
       (fn: typeof handler) => {
         handler = fn
       },
@@ -196,12 +215,11 @@ describe("recover undo history", () => {
       { clear: () => events.push("clear") },
       () => {},
       english,
+      () => true,
+      true,
+      false,
     )
-    handler({
-      name: "return",
-      preventDefault: () => events.push("prevent"),
-      stopPropagation: () => events.push("stop"),
-    })
+    handler(enter)
     expect(events).toEqual(["prevent", "stop", "confirm", "clear"])
   })
   test("actual Solid effects automatically start recovery when the session first appears", async () => {
