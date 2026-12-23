@@ -6,7 +6,19 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.31.13] - 2026-12-23
+
+### Fixed
+
+- Keep repeated Enter presses and context menu dismissal from accepting a follow-up terminal confirmation.
+- Preserve background shell output during shutdown and keep process ownership until termination completes.
+- Keep buffered IPC events during connection setup and cancellation, and route streamed text by part ID.
+- Handle failed language server writes once.
+
 ### Changed
+
+- Return the terminal interface to SolidJS 1.9 and retain the dialog input safeguards.
+- Update the Vite, semver and SQL driver dependencies.
 
 - Start opening and ending scene rasters at the frame size, up to 1920x1080, and still lower resolution when frames run slow.
 
