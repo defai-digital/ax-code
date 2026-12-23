@@ -6,7 +6,7 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
-## [7.31.13] - 2026-12-23
+## [7.33.0] - 2026-12-23
 
 ### Fixed
 
@@ -18,8 +18,7 @@ changes belong to AX Coder.
 ### Changed
 
 - Return the terminal interface to SolidJS 1.9 and retain the dialog input safeguards.
-- Update the Vite, semver and SQL driver dependencies.
-
+- Update Hono, Vite, semver, es-toolkit, parse5 and the SQL driver.
 - Start opening and ending scene rasters at the frame size, up to 1920x1080, and still lower resolution when frames run slow.
 
 ## [7.31.12] - 2026-12-07

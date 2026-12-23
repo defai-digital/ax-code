@@ -7,8 +7,8 @@ minor before reporting a vulnerability against an older line.
 
 | Version | Supported |
 | ------- | --------- |
-| 7.31.x  | Yes       |
-| < 7.31  | No        |
+| 7.33.x  | Yes       |
+| < 7.33  | No        |
 
 ## Reporting a Vulnerability
 
