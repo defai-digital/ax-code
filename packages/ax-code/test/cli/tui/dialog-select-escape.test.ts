@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { createRoot, flush } from "solid-js"
+import { createRoot } from "solid-js"
 import { KeyEvent, parseKeypress } from "ax-tui"
 import { DialogProvider, type DialogContext } from "../../../src/cli/tui/ui/dialog"
 import { DialogSelect, type DialogSelectRef } from "../../../src/cli/tui/ui/dialog-select"
@@ -63,7 +63,6 @@ beforeEach(() => {
     disposals.push(dispose)
     const tree = DialogProvider({}) as unknown as Element
     mocked.dialog = tree.props.value as DialogContext
-    flush()
   })
 })
 
@@ -85,17 +84,7 @@ function mountSelect(query = "model") {
   const onClose = vi.fn()
   const onFilter = vi.fn()
   dialog.replace(() => undefined, onClose)
-  flush()
-  let result!: {
-    dialog: DialogContext
-    input: { isDestroyed: boolean; focus: ReturnType<typeof vi.fn>; value: string }
-    ref: DialogSelectRef<string>
-    onClose: ReturnType<typeof vi.fn>
-    onFilter: ReturnType<typeof vi.fn>
-    dispose: () => void
-    clickEscapeHint: () => void
-  }
-  createRoot((dispose) => {
+  return createRoot((dispose) => {
     disposals.push(dispose)
     let ref!: DialogSelectRef<string>
     const tree = DialogSelect({
@@ -125,24 +114,10 @@ function mountSelect(query = "model") {
       },
     }
     ;(inputElement.props.ref as (input: unknown) => void)(input)
-    result = {
-      dialog,
-      input,
-      ref,
-      onClose,
-      onFilter,
-      dispose,
-      clickEscapeHint: () => {
-        ;(escapeHint.props.onMouseUp as () => void)()
-        flush()
-      },
-    }
-    flush()
+    input.value = query
+    onFilter.mockClear()
+    return { dialog, input, ref, onClose, onFilter, dispose, clickEscapeHint: escapeHint.props.onMouseUp as () => void }
   })
-  result.input.value = query
-  flush()
-  onFilter.mockClear()
-  return result
 }
 
 function press(sequence: string) {
@@ -155,7 +130,6 @@ function press(sequence: string) {
     handler(event)
     if (event.propagationStopped) break
   }
-  flush()
   return event
 }
 
@@ -235,7 +209,6 @@ describe("dialog select Escape", () => {
     const first = mountSelect()
     const onClose = vi.fn()
     first.dialog.replace(() => undefined, onClose)
-    flush()
     press("\u001b")
     expect(first.input.value).toBe("model")
     expect(first.dialog.stack).toHaveLength(0)

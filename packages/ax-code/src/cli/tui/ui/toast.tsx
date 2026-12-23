@@ -1,6 +1,5 @@
-import { storePath } from "@solidjs/signals"
-import { createContext, flush, onCleanup, useContext, type ParentProps, Show } from "solid-js"
-import { createStore } from "solid-js"
+import { createContext, onCleanup, useContext, type ParentProps, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { useTheme } from "@tui/context/theme"
 import { useTerminalDimensions } from "ax-tui/solid"
 import { RoundedBorder } from "./primitives/card"
@@ -81,22 +80,20 @@ export function createToastStore() {
   let cancelToastTimeout: (() => void) | undefined
 
   function scheduleNextToast(entry: QueuedToast) {
-    setStore(storePath("currentToast", entry.options))
-    setStore(storePath("currentRepeat", entry.repeat))
-    flush()
+    setStore("currentToast", entry.options)
+    setStore("currentRepeat", entry.repeat)
     cancelToastTimeout?.()
     cancelToastTimeout = scheduleTuiTimeout(
       () => {
         cancelToastTimeout = undefined
         const [nextToast, ...remaining] = store.queue
-        setStore(storePath("queue", remaining))
+        setStore("queue", remaining)
         if (nextToast) {
           scheduleNextToast(nextToast)
           return
         }
-        setStore(storePath("currentToast", null))
-        setStore(storePath("currentRepeat", 1))
-        flush()
+        setStore("currentToast", null)
+        setStore("currentRepeat", 1)
       },
       {
         name: "toast-auto-dismiss",
@@ -120,26 +117,21 @@ export function createToastStore() {
               typeof (options as { message?: unknown })?.message === "string" ? options.message : "Unknown error",
           }
       if (store.currentToast && sameToast(store.currentToast, parsedOptions)) {
-        setStore(storePath("currentRepeat", (repeat) => repeat + 1))
-        flush()
+        setStore("currentRepeat", (repeat) => repeat + 1)
         return
       }
       const lastQueued = store.queue.at(-1)
       if (lastQueued && sameToast(lastQueued.options, parsedOptions)) {
-        setStore(storePath("queue", store.queue.length - 1, "repeat", (repeat) => repeat + 1))
-        flush()
+        setStore("queue", store.queue.length - 1, "repeat", (repeat) => repeat + 1)
         return
       }
       if (store.currentToast) {
-        setStore(
-          storePath("queue", (queue) => {
-            // A fresh error supersedes stale informational toasts.
-            const kept = parsedOptions.variant === "error" ? queue.filter((t) => t.options.variant !== "info") : queue
-            // Cap the backlog: drop the oldest (most stale) entries first.
-            return [...kept, { options: parsedOptions, repeat: 1 }].slice(-MAX_QUEUED_TOASTS)
-          }),
-        )
-        flush()
+        setStore("queue", (queue) => {
+          // A fresh error supersedes stale informational toasts.
+          const kept = parsedOptions.variant === "error" ? queue.filter((t) => t.options.variant !== "info") : queue
+          // Cap the backlog: drop the oldest (most stale) entries first.
+          return [...kept, { options: parsedOptions, repeat: 1 }].slice(-MAX_QUEUED_TOASTS)
+        })
         return
       }
       scheduleNextToast({ options: parsedOptions, repeat: 1 })
@@ -164,10 +156,9 @@ export function createToastStore() {
     dispose() {
       cancelToastTimeout?.()
       cancelToastTimeout = undefined
-      setStore(storePath("currentToast", null))
-      setStore(storePath("currentRepeat", 1))
-      setStore(storePath("queue", []))
-      flush()
+      setStore("currentToast", null)
+      setStore("currentRepeat", 1)
+      setStore("queue", [])
     },
   }
   return toast
@@ -175,16 +166,16 @@ export function createToastStore() {
 
 type ToastContext = ReturnType<typeof createToastStore>
 
-const ToastContext = createContext<ToastContext>()
+const ctx = createContext<ToastContext>()
 
 export function ToastProvider(props: ParentProps) {
   const value = createToastStore()
   onCleanup(() => value.dispose())
-  return <ToastContext value={value}>{props.children}</ToastContext>
+  return <ctx.Provider value={value}>{props.children}</ctx.Provider>
 }
 
 export function useToast() {
-  const value = useContext(ToastContext)
+  const value = useContext(ctx)
   if (!value) {
     throw new Error("useToast must be used within a ToastProvider")
   }

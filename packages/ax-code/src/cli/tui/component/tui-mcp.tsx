@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { DialogAlert } from "@tui/ui/dialog-alert"
 import { createTuiDebugRenderer } from "./tui-debug-renderer"
-import { createEffect, createSignal, onCleanup, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { useKeyboard, usePaste, useRenderer } from "ax-tui/solid"
 import { useSDK } from "@tui/context/sdk"
 import { useSync } from "@tui/context/sync"
@@ -74,22 +74,9 @@ export function TuiMcp(props: { debug?: boolean; blocked: boolean; onActive: (ac
     },
     navigate: (sessionId) => route.navigate({ type: "session", sessionID: sessionId }),
   })
-  createEffect(
-    () => ({
-      directory: sdk.directory,
-      route: route.data,
-      connected: sdk.sseConnected,
-      status: sync.data.status,
-      loaded: sync.data.session_loaded,
-      blocked: props.blocked || pending(),
-      promptMounted: !!prompt.current,
-      draft: prompt.current?.current.input,
-      parts: prompt.current?.current.parts.length,
-    }),
-    () => {
-      controller.observe()
-    },
-  )
+  createEffect(() => {
+    controller.observe()
+  })
   useKeyboard(() => {
     if (!debugRenderer?.injecting) controller.humanInput()
   })
@@ -104,10 +91,8 @@ export function TuiMcp(props: { debug?: boolean; blocked: boolean; onActive: (ac
     mousePrefix = sequence.slice(-3)
     if (sequence.includes("\x1b[<") || sequence.includes("\x1b[M")) controller.humanInput()
   }
-  onSettled(() => {
-    process.stdin.prependListener("data", mouseInput)
-    return () => process.stdin.removeListener("data", mouseInput)
-  })
+  onMount(() => process.stdin.prependListener("data", mouseInput))
+  onCleanup(() => process.stdin.removeListener("data", mouseInput))
 
   function revoke() {
     if (disposed) return
@@ -142,7 +127,7 @@ export function TuiMcp(props: { debug?: boolean; blocked: boolean; onActive: (ac
       },
     },
   ])
-  onSettled(() => {
+  onMount(() => {
     void startTuiMcpEndpoint(controller, revoke)
       .then(async (started) => {
         if (disposed) {

@@ -3,8 +3,7 @@ import { useDialog } from "@tui/ui/dialog"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import { useRoute } from "@tui/context/route"
 import { useSync } from "@tui/context/sync"
-import { storePath } from "@solidjs/signals"
-import { createEffect, createMemo, createSignal, onSettled } from "solid-js"
+import { createEffect, createMemo, createSignal, onMount } from "solid-js"
 import type { Session } from "@ax-code/sdk/v2"
 import { useSDK } from "../context/sdk"
 import { useToast } from "../ui/toast"
@@ -27,11 +26,9 @@ async function openWorkspace(input: {
   const MAX_CREATE_RETRIES = 5
   const cacheSession = (session: Session) => {
     input.sync.set(
-      storePath(
-        "session",
-        [...input.sync.data.session.filter((item) => item.id !== session.id), session].toSorted((a, b) =>
-          a.id.localeCompare(b.id),
-        ),
+      "session",
+      [...input.sync.data.session.filter((item) => item.id !== session.id), session].toSorted((a, b) =>
+        a.id.localeCompare(b.id),
       ),
     )
   }
@@ -113,7 +110,7 @@ function DialogWorkspaceCreate(props: { onSelect: (workspaceID: string) => Promi
   const toast = useToast()
   const [creating, setCreating] = createSignal<string>()
 
-  onSettled(() => {
+  onMount(() => {
     dialog.setSize("medium")
   })
 
@@ -270,33 +267,31 @@ export function DialogWorkspaceList() {
   )
 
   let run = 0
-  createEffect(
-    () => sync.data.workspaceList,
-    (workspaces) => {
-      const next = ++run
-      if (!workspaces.length) {
-        setCounts({})
-        return
-      }
-      setCounts(Object.fromEntries(workspaces.map((workspace) => [workspace, undefined])))
-      void Promise.all(
-        workspaces.map(async (workspace) => {
-          const client = createAxCodeClient({
-            baseUrl: sdk.url,
-            fetch: sdk.fetch,
-            directory: workspace,
-          })
-          const result = await client.session.list({ roots: true }).catch(() => undefined)
-          // { error } resolutions are truthy but carry no data; render the count as
-          // unavailable (null) on error instead of a misleading "0 sessions".
-          return [workspace, result && !result.error ? normalizeDialogSessions(result.data).length : null] as const
-        }),
-      ).then((entries) => {
-        if (run !== next) return
-        setCounts(Object.fromEntries(entries))
-      })
-    },
-  )
+  createEffect(() => {
+    const workspaces = sync.data.workspaceList
+    const next = ++run
+    if (!workspaces.length) {
+      setCounts({})
+      return
+    }
+    setCounts(Object.fromEntries(workspaces.map((workspace) => [workspace, undefined])))
+    void Promise.all(
+      workspaces.map(async (workspace) => {
+        const client = createAxCodeClient({
+          baseUrl: sdk.url,
+          fetch: sdk.fetch,
+          directory: workspace,
+        })
+        const result = await client.session.list({ roots: true }).catch(() => undefined)
+        // { error } resolutions are truthy but carry no data; render the count as
+        // unavailable (null) on error instead of a misleading "0 sessions".
+        return [workspace, result && !result.error ? normalizeDialogSessions(result.data).length : null] as const
+      }),
+    ).then((entries) => {
+      if (run !== next) return
+      setCounts(Object.fromEntries(entries))
+    })
+  })
 
   const options = createMemo(() => [
     {
@@ -330,7 +325,7 @@ export function DialogWorkspaceList() {
     },
   ])
 
-  onSettled(() => {
+  onMount(() => {
     dialog.setSize("large")
     void sync.workspace.sync()
   })

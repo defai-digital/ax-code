@@ -1,11 +1,9 @@
 import { footerDialogPolicy } from "../inline/footer-dialogs"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "ax-tui/solid"
-import { storePath } from "@solidjs/signals"
-import type { JSX } from "ax-tui/solid"
-import { createContext, onCleanup, Show, useContext, type ParentProps } from "solid-js"
+import { batch, createContext, onCleanup, Show, useContext, type JSX, type ParentProps } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { MouseButton, Renderable, RGBA, type MouseEvent } from "ax-tui"
-import { createStore } from "solid-js"
+import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { RoundedBorder } from "./primitives/card"
 import { scheduleMicrotaskTask } from "@tui/util/microtask"
@@ -106,8 +104,6 @@ function init(onUnavailable?: () => void) {
   const contextMenu = createContextMenu()
 
   const escapeHandlers = new WeakMap<(typeof store.stack)[number], () => boolean>()
-  // Solid batches view disposal. Invalidate queued actions at the transition itself.
-  let stackRevision = 0
 
   useKeyboard((evt) => {
     if (evt.defaultPrevented) return
@@ -134,47 +130,28 @@ function init(onUnavailable?: () => void) {
         evt.stopPropagation()
         return
       }
-      const closed: Array<(() => void) | undefined> = []
-      setStore((draft) => {
-        const pending = draft.stack.pop()
-        if (pending) closed.push(pending.onClose)
-      })
+      setStore("stack", store.stack.slice(0, -1))
+      current.onClose?.()
       evt.preventDefault()
       evt.stopPropagation()
-      if (closed.length === 0) return
-      stackRevision++
       refocus()
-      closeItems(closed)
     }
   })
 
   let focus: Renderable | null
   let cancelRefocus: (() => void) | undefined
-  function changeStack(next: (typeof store.stack)[number][]) {
-    stackRevision++
-    let previous: Array<(() => void) | undefined> = []
-    setStore((draft) => {
-      // The draft includes dialogs queued earlier in the same input turn.
-      previous = draft.stack.map((item) => item.onClose)
-      draft.size = "medium"
-      draft.stack = next
-    })
-    return previous
-  }
-  function closeItems(callbacks: ReturnType<typeof changeStack>) {
-    for (const onClose of callbacks) {
-      try {
-        onClose?.()
-      } catch {
-        // Keep the dialog stack consistent even if a close callback throws.
-      }
+  function closeItem(item?: { onClose?: () => void }) {
+    if (!item?.onClose) return
+    try {
+      item.onClose()
+    } catch {
+      // Keep the dialog stack consistent even if a close callback throws.
     }
   }
   function refocus() {
     cancelRefocus?.()
     cancelRefocus = scheduleMicrotaskTask(
       () => {
-        cancelRefocus = undefined
         if (!isRenderableAlive(focus)) return
         function find(item: Renderable) {
           for (const child of renderableChildren<Renderable>(item, { name: "dialog-refocus-tree" })) {
@@ -195,10 +172,6 @@ function init(onUnavailable?: () => void) {
   onCleanup(() => cancelRefocus?.())
 
   return {
-    captureCurrent() {
-      const revision = stackRevision
-      return () => stackRevision === revision
-    },
     registerEscapeHandler(handler: () => boolean) {
       const item = store.stack.at(-1)
       if (!item) return () => {}
@@ -209,9 +182,14 @@ function init(onUnavailable?: () => void) {
     },
     clear() {
       contextMenu.close()
-      const previous = changeStack([])
-      if (previous.length > 0) refocus()
-      closeItems(previous)
+      for (const item of store.stack) {
+        closeItem(item)
+      }
+      batch(() => {
+        setStore("size", "medium")
+        setStore("stack", [])
+      })
+      refocus()
     },
     replace(input: any, onClose?: () => void, footerKind?: string) {
       if (onUnavailable && footerDialogPolicy(footerKind) === "hint") {
@@ -220,15 +198,20 @@ function init(onUnavailable?: () => void) {
         return
       }
       contextMenu.close()
-      const previous = changeStack([{ element: input, onClose }])
-      if (previous.length === 0 && !cancelRefocus) {
+      if (store.stack.length === 0) {
         focus = renderer.currentFocusedRenderable
         blurRenderable(focus, { name: "dialog-open-blur-current-focus" })
       }
-      // Reopening before a dismissal restores focus keeps the original target.
-      cancelRefocus?.()
-      cancelRefocus = undefined
-      closeItems(previous)
+      for (const item of store.stack) {
+        closeItem(item)
+      }
+      setStore("size", "medium")
+      setStore("stack", [
+        {
+          element: input,
+          onClose,
+        },
+      ])
     },
     get stack() {
       return store.stack
@@ -237,7 +220,7 @@ function init(onUnavailable?: () => void) {
       return store.size
     },
     setSize(size: "medium" | "large") {
-      setStore(storePath("size", size))
+      setStore("size", size)
     },
     contextMenu,
   }
@@ -245,14 +228,14 @@ function init(onUnavailable?: () => void) {
 
 export type DialogContext = ReturnType<typeof init>
 
-const DialogSolidContext = createContext<DialogContext>()
+const ctx = createContext<DialogContext>()
 
 export function DialogProvider(props: ParentProps<{ onUnavailable?: () => void }>) {
   const value = init(props.onUnavailable)
   return (
-    <DialogSolidContext value={value}>
+    <ctx.Provider value={value}>
       <ContextMenuProvider value={value.contextMenu}>{props.children}</ContextMenuProvider>
-    </DialogSolidContext>
+    </ctx.Provider>
   )
 }
 
@@ -289,7 +272,7 @@ export function DialogStack() {
 }
 
 export function useDialog() {
-  const value = useContext(DialogSolidContext)
+  const value = useContext(ctx)
   if (!value) {
     throw new Error("useDialog must be used within a DialogProvider")
   }

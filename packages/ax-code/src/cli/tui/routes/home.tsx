@@ -7,7 +7,7 @@ import { useContentDimensions } from "@tui/context/content-dimensions"
 // Keep its workspace, draft and explicit CLI prompt lifecycle contracts here.
 
 import { Prompt, type PromptRef } from "@tui/component/prompt"
-import { createEffect, createMemo, Match, onSettled, Show, Switch } from "solid-js"
+import { createEffect, createMemo, Match, on, onMount, Show, Switch } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { ModeChips } from "../component/mode-chips"
 import { WebMcpAllowlistLink, WebMcpChip } from "../component/webmcp-chip"
@@ -67,12 +67,9 @@ export function Home() {
   // `sdk.setWorkspace(session.directory)`; without this, that pin would leak and
   // a new session started from Home would be created in the previous session's
   // workspace instead of the one Home is showing. Mirrors the session route.
-  createEffect(
-    () => route.workspaceID,
-    (workspaceID) => sdk.setWorkspace(workspaceID),
-  )
+  createEffect(() => sdk.setWorkspace(route.workspaceID))
   // Cold-start Home: default to Agent once (overrides sticky kv from prior runs).
-  onSettled(() => {
+  onMount(() => {
     if (homeDefaultWorkModeApplied) return
     homeDefaultWorkModeApplied = true
     kv.set("work_mode", WorkMode.DEFAULT)
@@ -135,7 +132,7 @@ export function Home() {
   )
 
   let prompt: PromptRef
-  onSettled(() => {
+  onMount(() => {
     recordTuiStartupOnce("tui.startup.homeMounted", { hasPrompt: !!args.prompt })
     if (route.initialPrompt) {
       prompt.set(route.initialPrompt)
@@ -149,33 +146,37 @@ export function Home() {
 
   // Wait for providers and model state to settle before auto-submitting --prompt.
   createEffect(
-    () => sync.data.provider_loaded && local.model.ready && !!local.model.current(),
-    (ready) => {
-      if (!ready) return
-      recordTuiStartupOnce("tui.startup.homePromptReady")
-      if (!args.prompt || startupPromptConsumed) return
-      if (prompt.current?.input !== args.prompt) return
-      startupPromptConsumed = true
-      prompt.submit()
-    },
+    on(
+      () => sync.data.provider_loaded && local.model.ready && !!local.model.current(),
+      (ready) => {
+        if (!ready) return
+        recordTuiStartupOnce("tui.startup.homePromptReady")
+        if (!args.prompt || startupPromptConsumed) return
+        if (prompt.current?.input !== args.prompt) return
+        startupPromptConsumed = true
+        prompt.submit()
+      },
+    ),
   )
   // The effect above waits forever when providers fail to load — the prompt
   // would vanish silently. Surface the failure instead; the text stays in the
   // input so the user can retry manually after fixing provider config.
   createEffect(
-    () => sync.data.provider_failed,
-    (failed) => {
-      if (!failed) return
-      if (!args.prompt || startupPromptConsumed) return
-      startupPromptConsumed = true
-      process.exitCode = 1
-      recordTuiStartupOnce("tui.startup.homePromptProviderFailed")
-      toast.show({
-        variant: "error",
-        message: uiText("ui.providersFailedToLoadCouldNotAutoSubmitThePromptArgument"),
-        duration: 8000,
-      })
-    },
+    on(
+      () => sync.data.provider_failed,
+      (failed) => {
+        if (!failed) return
+        if (!args.prompt || startupPromptConsumed) return
+        startupPromptConsumed = true
+        process.exitCode = 1
+        recordTuiStartupOnce("tui.startup.homePromptProviderFailed")
+        toast.show({
+          variant: "error",
+          message: uiText("ui.providersFailedToLoadCouldNotAutoSubmitThePromptArgument"),
+          duration: 8000,
+        })
+      },
+    ),
   )
   const directory = useDirectory()
   const dimensions = useContentDimensions()
@@ -189,11 +190,13 @@ export function Home() {
   // Submitting any task from Home proves the user knows the loop, so retire
   // the starter examples once the session list grows while Home is mounted.
   createEffect(
-    () => sync.data.session.length,
-    (count, previous) => {
-      if (previous === undefined || count <= previous) return
-      dismissExamples()
-    },
+    on(
+      () => sync.data.session.length,
+      (count, previous) => {
+        if (previous === undefined || count <= previous) return
+        dismissExamples()
+      },
+    ),
   )
   // Compact terminals (height < 22) swap the two-line header for one row that
   // keeps the model chip and a Sessions action visible; the model id truncates

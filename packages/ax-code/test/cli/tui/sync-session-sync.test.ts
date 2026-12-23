@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { storePath } from "@solidjs/signals"
-import { flush, createStore } from "solid-js"
+import { createStore, produce } from "solid-js/store"
 import {
   createStoreBackedSessionSyncController,
   type SessionSyncStoreState,
@@ -210,10 +209,11 @@ describe("tui sync session sync", () => {
 
     // Without clear, a second sync would no-op (fullSynced). Leave path clears.
     controller.clear("ses_leave")
-    setStore((draft) => {
-      applySessionLeavePrune(draft, "ses_leave")
-    })
-    flush()
+    setStore(
+      produce((draft) => {
+        applySessionLeavePrune(draft, "ses_leave")
+      }),
+    )
 
     expect(store.session).toEqual([{ id: "ses_leave", title: "Session" }])
     expect(store.message.ses_leave).toBeUndefined()
@@ -266,10 +266,11 @@ describe("tui sync session sync", () => {
     const first = controller.sync("ses_race")
     // Leave while first fetch is still open.
     controller.clear("ses_race")
-    setStore((draft) => {
-      applySessionLeavePrune(draft, "ses_race")
-    })
-    flush()
+    setStore(
+      produce((draft) => {
+        applySessionLeavePrune(draft, "ses_race")
+      }),
+    )
     release?.()
     await first
 
@@ -327,10 +328,11 @@ describe("tui sync session sync", () => {
     expect(store.session_diff.ses_prog).toEqual([])
 
     // Live stream delta lands after core paint, before enrichment finishes.
-    setStore((draft) => {
-      draft.part.msg_1 = [{ id: "part_core" }, { id: "part_live" }]
-    })
-    flush()
+    setStore(
+      produce((draft) => {
+        draft.part.msg_1 = [{ id: "part_core" }, { id: "part_live" }]
+      }),
+    )
 
     releaseDiff?.()
     await flight
@@ -383,8 +385,7 @@ describe("tui sync session sync", () => {
     await diffStarted
     expect(store.message.session).toHaveLength(1)
     // Model a pending overflow after core paint but before enrichment completes.
-    setStore(storePath("message_reload", "session", true))
-    flush()
+    setStore("message_reload", "session", true)
     releaseDiff({ data: [{ path: "changed.ts" }] })
     await flight
     expect(store.session_diff.session).toEqual([{ path: "changed.ts" }])

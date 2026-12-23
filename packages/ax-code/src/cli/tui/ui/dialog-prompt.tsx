@@ -2,8 +2,7 @@ import { useLanguage } from "@tui/context/language"
 import { TextareaRenderable, TextAttributes } from "ax-tui"
 import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
-import type { JSX } from "ax-tui/solid"
-import { onCleanup, onSettled, Show } from "solid-js"
+import { onCleanup, onMount, Show, type JSX } from "solid-js"
 import { scheduleMicrotaskTask } from "@tui/util/microtask"
 import { focusRenderable } from "@tui/util/renderable-safety"
 import { useToast } from "./toast"
@@ -31,7 +30,6 @@ export function DialogPrompt(props: DialogPromptProps) {
   const uiText = useLanguage().t
 
   const dialog = useDialog()
-  const isCurrent = dialog.captureCurrent()
   const toast = useToast()
   const { theme } = useTheme()
   let textarea: TextareaRenderable
@@ -42,21 +40,21 @@ export function DialogPrompt(props: DialogPromptProps) {
   })
 
   function runDialogPromptAction(action: () => unknown, failureMessage: string) {
-    if (!active || !isCurrent() || pending) return
+    if (!active || pending) return
     pending = true
     void Promise.resolve()
       .then(() => {
-        if (active && isCurrent()) return action()
+        if (active) return action()
       })
       .then(() => {
         // Only auto-clear on success when the caller hasn't opted to manage the
         // dialog lifecycle itself. Awaiting `action` first ensures async confirm
         // handlers (e.g. provider auth) keep the prompt open until they resolve.
-        if (active && isCurrent() && props.autoClose !== false) dialog.clear()
+        if (active && props.autoClose !== false) dialog.clear()
       })
       .catch((error) => {
         log.warn("dialog prompt confirm failed", { error, title: props.title })
-        if (!active || !isCurrent()) return
+        if (!active) return
         toast.show({
           message: error instanceof Error ? error.message : failureMessage,
           variant: "error",
@@ -67,18 +65,18 @@ export function DialogPrompt(props: DialogPromptProps) {
       })
   }
 
-  onSettled(() => {
-    if (!isCurrent()) return
+  onMount(() => {
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(
       () => {
-        if (isCurrent() && focusRenderable(textarea, { name: "dialog-prompt-focus" })) textarea.gotoLineEnd()
+        focusRenderable(textarea, { name: "dialog-prompt-focus" })
       },
       {
         name: "dialog-prompt-focus",
       },
     )
-    return cancel
+    onCleanup(cancel)
+    textarea.gotoLineEnd()
   })
 
   return (

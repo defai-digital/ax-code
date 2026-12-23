@@ -1,6 +1,5 @@
 import type { LspStatus, McpStatus } from "@ax-code/sdk/v2"
-import { storePath } from "@solidjs/signals"
-import { reconcile, type StoreSetter } from "solid-js"
+import { reconcile, type SetStoreFunction } from "solid-js/store"
 import {
   createRuntimeSyncActions,
   type RuntimeSyncActions,
@@ -30,11 +29,11 @@ export function createStoreBackedRuntimeSyncActions<TStore extends RuntimeStoreS
   client: RuntimeSyncLazy<RuntimeSyncClient>
   debugEngineEnabled: boolean
   workflowRuntimeEnabled?: boolean
-  setStore: StoreSetter<TStore>
+  setStore: SetStoreFunction<TStore>
 }): RuntimeSyncActions {
-  const setStore = input.setStore as unknown as StoreSetter<RuntimeStoreState>
+  const setStore = input.setStore as unknown as SetStoreFunction<RuntimeStoreState>
   const applyBooleanFeature = (key: "autonomous" | "smartLlm" | "superLong") => (value: boolean) => {
-    setStore(storePath(key, value))
+    setStore(key, value)
   }
 
   return createRuntimeSyncActions({
@@ -45,35 +44,25 @@ export function createStoreBackedRuntimeSyncActions<TStore extends RuntimeStoreS
     debugEngineEnabled: input.debugEngineEnabled,
     workflowRuntimeEnabled: input.workflowRuntimeEnabled,
     applyWorkspaceList(value) {
-      setStore(($store) => {
-        reconcile(value)($store["workspaceList"])
-      })
+      setStore("workspaceList", reconcile(value))
     },
     applyMcp(value: Record<string, McpStatus>) {
-      setStore(($store) => {
-        reconcile(value)($store["mcp"])
-      })
+      setStore("mcp", reconcile(value))
     },
     applyLsp(value: LspStatus[]) {
-      setStore(storePath("lsp", value))
+      setStore("lsp", value)
     },
     applyDebugEngine(value: RuntimeStoreState["debugEngine"]) {
-      setStore(($store) => {
-        reconcile(value)($store["debugEngine"])
-      })
+      setStore("debugEngine", reconcile(value))
     },
     applyWorkflowDashboard(value: RuntimeStoreState["workflowDashboard"]) {
-      setStore(($store) => {
-        reconcile(value)($store["workflowDashboard"])
-      })
+      setStore("workflowDashboard", reconcile(value))
     },
     applyAutonomous: applyBooleanFeature("autonomous"),
     applySmartLlm: applyBooleanFeature("smartLlm"),
     applySuperLong: applyBooleanFeature("superLong"),
     applyIsolation(value: RuntimeStoreState["isolation"]) {
-      setStore(($store) => {
-        reconcile(value)($store["isolation"])
-      })
+      setStore("isolation", reconcile(value))
     },
   })
 }

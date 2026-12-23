@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, onCleanup } from "solid-js"
 import { shouldUseTuiAnimations } from "../../component/spinner-profile"
 import { scheduleTuiInterval } from "@tui/util/timer"
 
@@ -76,14 +76,12 @@ export function useAutonomousPulse(
 ): () => number {
   const animationsEnabled = options.animationsEnabled ?? (() => true)
 
-  createEffect(
-    () => active() && shouldUseTuiAnimations({ userEnabled: animationsEnabled() }),
-    (enabled) => {
-      if (!enabled) return
-      start()
-      return stop
-    },
-  )
+  createEffect(() => {
+    if (!active()) return
+    if (!shouldUseTuiAnimations({ userEnabled: animationsEnabled() })) return
+    start()
+    onCleanup(stop)
+  })
 
   return phase
 }

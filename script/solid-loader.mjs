@@ -19,21 +19,27 @@ const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../p
 // the Solid transform until a .tsx file is actually loaded.
 const pkgRequire = createRequire(pathToFileURL(path.join(pkgRoot, "package.json")).href)
 let osRequire
-let solidRuntimeUrl
-let babel, solidPlugin, tsPreset
+let babel, solidPreset, tsPreset
 function getBabel() {
   if (!babel) {
     osRequire ??= createRequire(pkgRequire.resolve("ax-tui/solid"))
     babel = osRequire("@babel/core")
-    solidPlugin = osRequire("@solidjs/babel-plugin")
+    solidPreset = osRequire("babel-preset-solid")
     tsPreset = osRequire("@babel/preset-typescript")
   }
-  return { babel, solidPlugin, tsPreset }
+  return { babel, solidPreset, tsPreset }
 }
 
 const aliases = new Map([
   ["#db", pathToFileURL(path.join(pkgRoot, "src/storage/db.node.ts")).href],
   ["bun-pty", pathToFileURL(path.join(pkgRoot, "src/pty/bun-pty-node-stub.ts")).href],
+  // The TUI is a terminal renderer, not Solid SSR. Node's default "node"
+  // condition resolves bare solid-js imports to the server runtime, while
+  // ax-tui/solid uses the client runtime directly. Keep all TUI Solid imports
+  // on the same client modules to avoid mixed runtime state.
+  ["solid-js", pathToFileURL(pkgRequire.resolve("solid-js/dist/solid.js")).href],
+  ["solid-js/store", pathToFileURL(pkgRequire.resolve("solid-js/store/dist/store.js")).href],
+  ["solid-js/web", pathToFileURL(pkgRequire.resolve("solid-js/web/dist/web.js")).href],
 ])
 // tsconfig paths aliases (Bun resolved these natively; tsx does not).
 // Keep in sync with packages/ax-code/tsconfig.json → compilerOptions.paths.
@@ -54,11 +60,6 @@ const TEXT_ASSET_REGEX = new RegExp(`\\.(${TEXT_ASSET_EXTENSIONS.join("|")})(\\?
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    // The terminal renderer and the application share the client runtime.
-    if (specifier === "solid-js") {
-      solidRuntimeUrl ??= pathToFileURL(pkgRequire.resolve("ax-tui/solid/runtime")).href
-      return { url: solidRuntimeUrl, shortCircuit: true }
-    }
     const aliased = aliases.get(specifier)
     if (aliased) return { url: aliased, shortCircuit: true }
     // Resolve tsconfig path aliases (@/*, @tui/*) — Bun handled these
@@ -83,13 +84,12 @@ registerHooks({
     if (url.startsWith("file:") && /\.tsx(\?|$)/.test(url)) {
       const file = fileURLToPath(url.replace(/\?.*$/, ""))
       const code = readFileSync(file, "utf8")
-      const { babel, solidPlugin, tsPreset } = getBabel()
+      const { babel, solidPreset, tsPreset } = getBabel()
       const out = babel.transformSync(code, {
         filename: file,
         configFile: false,
         babelrc: false,
-        plugins: [[solidPlugin, { moduleName: "ax-tui/solid", generate: "universal" }]],
-        presets: [tsPreset],
+        presets: [[solidPreset, { moduleName: "ax-tui/solid", generate: "universal" }], [tsPreset]],
       })
       return { format: "module", source: out.code ?? code, shortCircuit: true }
     }

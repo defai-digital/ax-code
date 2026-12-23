@@ -1,11 +1,11 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onSettled } from "solid-js"
+import { createMemo, createResource, onMount } from "solid-js"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { useDialog } from "@tui/ui/dialog"
 import { useSDK } from "@tui/context/sdk"
 import { directoryRequestHeaders } from "@tui/util/request-headers"
 import { urlAllowlistServerRoute } from "@tui/util/server-url"
-import { createAbortableAsyncComputation } from "../../util/abortable-resource"
+import { createAbortableResourceFetcher } from "../../util/abortable-resource"
 import {
   capabilityCatalogOptions,
   normalizeCapabilityCatalogItems,
@@ -43,16 +43,14 @@ export function DialogCapabilityCatalog() {
   const dialog = useDialog()
   const sdk = useSDK()
 
-  onSettled(() => {
+  onMount(() => {
     dialog.setSize("large")
   })
 
-  const fetchCapabilities = createAbortableAsyncComputation(async (_ready: true, signal) => {
-    return loadCapabilityCatalog(sdk, signal)
-  })
-  const capabilities = createMemo<Awaited<ReturnType<typeof fetchCapabilities>>>(
-    (previous) => fetchCapabilities(true, previous),
-    { loadingValue: undefined },
+  const [capabilities] = createResource(
+    createAbortableResourceFetcher(async (_ready: true, signal) => {
+      return loadCapabilityCatalog(sdk, signal)
+    }),
   )
 
   const options = createMemo<DialogSelectOption<string>[]>(() =>

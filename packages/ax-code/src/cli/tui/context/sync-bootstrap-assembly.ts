@@ -16,7 +16,7 @@ import type {
   VcsInfo,
 } from "@ax-code/sdk/v2"
 import type { Path } from "@ax-code/sdk"
-import { reconcile, type StoreSetter } from "solid-js"
+import { produce, reconcile, type SetStoreFunction } from "solid-js/store"
 import {
   createCoreBootstrapPhaseTasks,
   createDeferredBootstrapPhaseTasks,
@@ -78,7 +78,7 @@ export interface SyncBootstrapAssemblyRequests {
 export function createStoreBackedBootstrapTasks<TStore extends SyncBootstrapAssemblyStoreState>(input: {
   continueFromArgs: boolean
   store: TStore
-  setStore: StoreSetter<TStore>
+  setStore: SetStoreFunction<TStore>
   requests: SyncBootstrapAssemblyRequests
   onProvidersReady?: (failed: boolean) => void
   // Deferred tasks (lsp/mcp/resource/formatter/vcs) keep running in the
@@ -91,7 +91,7 @@ export function createStoreBackedBootstrapTasks<TStore extends SyncBootstrapAsse
   // that don't care about this race.
   isRequestCurrent?: () => boolean
 }) {
-  const setStore = input.setStore as unknown as StoreSetter<SyncBootstrapAssemblyStoreState>
+  const setStore = input.setStore as unknown as SetStoreFunction<SyncBootstrapAssemblyStoreState>
   const isRequestCurrent = input.isRequestCurrent ?? (() => true)
   function guarded<T>(apply: (value: T) => void): (value: T) => void {
     return (value) => {
@@ -105,14 +105,14 @@ export function createStoreBackedBootstrapTasks<TStore extends SyncBootstrapAsse
     sessionListPromise: input.requests.sessionListPromise,
     getExistingSessions: () => input.store.session,
     applySessions: guarded((sessions) => {
-      setStore(($store) => {
-        reconcile(sessions)($store["session"])
-      })
+      setStore("session", reconcile(sessions))
       // Drop projection for sessions no longer in the list so long-running
       // TUI processes do not retain unbounded message/part maps (STAB-03).
-      setStore((draft) => {
-        pruneOrphanSessionRecords(draft as any)
-      })
+      setStore(
+        produce((draft) => {
+          pruneOrphanSessionRecords(draft as any)
+        }),
+      )
     }),
   })
 
@@ -122,106 +122,51 @@ export function createStoreBackedBootstrapTasks<TStore extends SyncBootstrapAsse
       providerTask: createProviderBootstrapTask({
         providersPromise: input.requests.providersPromise,
         applyState: guarded((next) => {
-          setStore((draft) => {
-            applyProviderBootstrapState(draft, next)
-          })
+          setStore(
+            produce((draft) => {
+              applyProviderBootstrapState(draft, next)
+            }),
+          )
         }),
         onReady: input.onProvidersReady,
       }),
       providerListPromise: input.requests.providerListPromise,
       providerNextFallback: input.store.provider_next,
-      applyProviderNext: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["provider_next"])
-        }),
-      ),
+      applyProviderNext: guarded((value) => setStore("provider_next", reconcile(value))),
       agentsPromise: input.requests.agentsPromise,
-      applyAgents: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["agent"])
-        }),
-      ),
+      applyAgents: guarded((value) => setStore("agent", reconcile(value))),
       configPromise: input.requests.configPromise,
       configFallback: input.store.config,
-      applyConfig: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["config"])
-        }),
-      ),
+      applyConfig: guarded((value) => setStore("config", reconcile(value))),
       commandPromise: input.requests.commandPromise,
-      applyCommands: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["command"])
-        }),
-      ),
+      applyCommands: guarded((value) => setStore("command", reconcile(value))),
       sessionTasks: sessionTasks.core,
       permissionPromise: input.requests.permissionPromise,
-      applyPermission: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["permission"])
-        }),
-      ),
+      applyPermission: guarded((value) => setStore("permission", reconcile(value))),
       questionPromise: input.requests.questionPromise,
-      applyQuestion: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["question"])
-        }),
-      ),
+      applyQuestion: guarded((value) => setStore("question", reconcile(value))),
       sessionStatusPromise: input.requests.sessionStatusPromise,
-      applySessionStatus: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["session_status"])
-        }),
-      ),
+      applySessionStatus: guarded((value) => setStore("session_status", reconcile(value))),
       providerAuthPromise: input.requests.providerAuthPromise,
-      applyProviderAuth: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["provider_auth"])
-        }),
-      ),
+      applyProviderAuth: guarded((value) => setStore("provider_auth", reconcile(value))),
       pathPromise: input.requests.pathPromise,
       pathFallback: input.store.path,
-      applyPath: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["path"])
-        }),
-      ),
+      applyPath: guarded((value) => setStore("path", reconcile(value))),
       isolationTask: input.requests.isolationTask,
       autonomousTask: input.requests.autonomousTask,
     }),
     deferredTasks: createDeferredBootstrapPhaseTasks({
       lspPromise: input.requests.lspPromise,
-      applyLsp: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["lsp"])
-        }),
-      ),
+      applyLsp: guarded((value) => setStore("lsp", reconcile(value))),
       mcpPromise: input.requests.mcpPromise,
-      applyMcp: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["mcp"])
-        }),
-      ),
+      applyMcp: guarded((value) => setStore("mcp", reconcile(value))),
       resourcePromise: input.requests.resourcePromise,
-      applyResources: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["mcp_resource"])
-        }),
-      ),
+      applyResources: guarded((value) => setStore("mcp_resource", reconcile(value))),
       formatterPromise: input.requests.formatterPromise,
-      applyFormatter: guarded((value) =>
-        setStore(($store) => {
-          reconcile(value)($store["formatter"])
-        }),
-      ),
+      applyFormatter: guarded((value) => setStore("formatter", reconcile(value))),
       vcsPromise: input.requests.vcsPromise,
       vcsFallback: input.store.vcs,
-      applyVcs: guarded((value) =>
-        setStore((draft) => {
-          if (draft.vcs === undefined) draft.vcs = value
-          else reconcile(value)(draft.vcs)
-        }),
-      ),
+      applyVcs: guarded((value) => setStore("vcs", reconcile(value))),
       workspacesTask: input.requests.workspacesTask,
       debugEngineTask: input.requests.debugEngineTask,
       workflowDashboardTask: input.requests.workflowDashboardTask,

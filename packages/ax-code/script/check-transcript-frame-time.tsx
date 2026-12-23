@@ -117,7 +117,7 @@ await writeKV({
 })
 
 const { testRender } = await import("ax-tui/solid")
-const { createStore } = await import("solid-js")
+const { createStore, produce } = await import("solid-js/store")
 const { For } = await import("solid-js")
 const { KVProvider, useKV } = await import("../src/cli/tui/context/kv")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
@@ -143,7 +143,7 @@ const { createSyncContextValue } = await import("../src/cli/tui/context/sync-res
 const { SessionRouteContext } = await import("../src/cli/tui/routes/session/context")
 const { UserMessage, AssistantMessage } = await import("../src/cli/tui/routes/session/transcript")
 
-import type { JSX } from "ax-tui/solid"
+import type { JSX } from "solid-js"
 import type { TestRendererSetup } from "ax-tui/testing"
 import type { SyncStoreState } from "../src/cli/tui/context/sync-state"
 import type { useSync } from "../src/cli/tui/context/sync"
@@ -431,10 +431,12 @@ function installSync(fixture: Fixture): InstalledSync {
   globals.__AX_TRANSCRIPT_FRAME_TIME_SYNC__ = value as unknown as SyncContextValue
   return {
     append(chunk: string) {
-      setStore((draft: SyncStoreState) => {
-        const part = draft.part[fixture.lastAssistantID]?.[fixture.lastTextPartIndex]
-        if (part?.type === "text") part.text += chunk
-      })
+      setStore(
+        produce((draft: SyncStoreState) => {
+          const part = draft.part[fixture.lastAssistantID]?.[fixture.lastTextPartIndex]
+          if (part?.type === "text") part.text += chunk
+        }),
+      )
     },
   }
 }
@@ -558,7 +560,7 @@ function Transcript(props: { width: number }) {
   const messages = () => sync.data.message[SESSION_ID] ?? []
   const lastAssistant = () => messages().findLast((message) => message.role === "assistant")
   return (
-    <SessionRouteContext value={sessionContext(props.width - 4, sync)}>
+    <SessionRouteContext.Provider value={sessionContext(props.width - 4, sync)}>
       <box
         flexGrow={1}
         paddingTop={1}
@@ -601,7 +603,7 @@ function Transcript(props: { width: number }) {
           </For>
         </scrollbox>
       </box>
-    </SessionRouteContext>
+    </SessionRouteContext.Provider>
   )
 }
 

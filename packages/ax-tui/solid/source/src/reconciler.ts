@@ -6,7 +6,6 @@ import {
   InputRenderableEvents,
   isTextNodeRenderable,
   Renderable,
-  RootRenderable,
   RootTextNodeRenderable,
   ScrollBoxRenderable,
   SelectRenderable,
@@ -230,8 +229,6 @@ export const {
   spread,
   setProp,
   mergeProps,
-  applyRef,
-  ref,
   use,
 } = createRenderer<DomNode>({
   createElement(tagName: string): DomNode {
@@ -298,23 +295,15 @@ export const {
     }
 
     switch (name) {
-      case "id": {
-        if (typeof value !== "string" || value === node.id) break
-        const parent = node.parent
-        if (parent) {
-          // Solid can insert JSX children into a detached subtree before
-          // applying their initial props. Only rename if the layout setter
-          // can update that parent's registry and the subtree is still detached.
-          if (!(node instanceof Renderable) || parent.getRenderable(node.id) !== node || parent.getRenderable(value))
-            break
-          let ancestor = parent
-          while (ancestor.parent) ancestor = ancestor.parent
-          if (ancestor instanceof RootRenderable) break
-        }
+      case "id":
+        // The id is the key in the parent's renderable registry, captured at
+        // insert time. Mutating it after insertion would desync removal
+        // (parent.remove(newId) misses), leaving a ghost node behind, so only
+        // accept the id while the node is not yet mounted.
+        if (node.parent) break
         log("Id mapped", node.id, "=", value)
-        node.id = value
+        node[name] = value
         break
-      }
       case "focused":
         if (!(node instanceof Renderable)) return
         if (value) {

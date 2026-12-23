@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { MouseButton, type MouseEvent } from "ax-tui"
 import type { Session, TaskQueueGetResponse } from "@ax-code/sdk/v2"
 import { Locale } from "@/util/locale"
@@ -208,14 +208,12 @@ export function ScheduledSessionNavigation(props: { width: number; sessions: rea
   // A task can vanish from the rail while its context menu is open (SSE
   // refresh after a delete elsewhere). Clicking through would run a stale
   // handler, so close the menu instead.
-  createEffect(
-    () => ({ menu: contextMenu.current, links: links() }),
-    ({ menu, links }) => {
-      if (menu?.kind !== "scheduled-task") return
-      if (links.some((link) => link.taskID === menu.taskID)) return
-      contextMenu.close()
-    },
-  )
+  createEffect(() => {
+    const menu = contextMenu.current
+    if (menu?.kind !== "scheduled-task") return
+    if (links().some((link) => link.taskID === menu.taskID)) return
+    contextMenu.close()
+  })
 
   // The rail is the only opener of scheduled-task menus; a menu must not
   // outlive the rail itself (e.g. the navigation rail unmounts on layout
@@ -224,7 +222,7 @@ export function ScheduledSessionNavigation(props: { width: number; sessions: rea
     if (contextMenu.current?.kind === "scheduled-task") contextMenu.close()
   })
 
-  onSettled(() => {
+  onMount(() => {
     void refresh()
     const event = sdk.event
     const unsubscribers = event?.on
@@ -237,29 +235,25 @@ export function ScheduledSessionNavigation(props: { width: number; sessions: rea
           event.on("task.queue.deleted", requestRefresh),
         ]
       : []
-    return () => {
+    onCleanup(() => {
       generation++
       stopRefresh()
       for (const unsubscribe of unsubscribers) unsubscribe()
-    }
+    })
   })
 
   let wasConnected = sdk.sseConnected
-  createEffect(
-    () => sdk.sseConnected,
-    (connected) => {
-      if (connected && !wasConnected) requestRefresh()
-      wasConnected = connected
-    },
-  )
+  createEffect(() => {
+    const connected = sdk.sseConnected
+    if (connected && !wasConnected) requestRefresh()
+    wasConnected = connected
+  })
   let previousDirectory = sdk.directory
-  createEffect(
-    () => sdk.directory,
-    (directory) => {
-      if (directory !== previousDirectory) requestRefresh()
-      previousDirectory = directory
-    },
-  )
+  createEffect(() => {
+    const directory = sdk.directory
+    if (directory !== previousDirectory) requestRefresh()
+    previousDirectory = directory
+  })
   return (
     <Show when={tasks().length > 0 || state() !== "ready"}>
       <box

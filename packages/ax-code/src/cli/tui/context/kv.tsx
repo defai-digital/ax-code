@@ -1,9 +1,8 @@
 import { Global } from "@/global"
 import { Log } from "@/util/log"
 import { Filesystem } from "@/util/filesystem"
-import { storePath } from "@solidjs/signals"
-import { createSignal, flush } from "solid-js"
-import { createStore, snapshot } from "solid-js"
+import { createSignal, type Setter } from "solid-js"
+import { createStore, unwrap } from "solid-js/store"
 import { createSimpleContext } from "./helper"
 import { readOptionalJsonState } from "@tui/util/optional-json-state"
 import path from "path"
@@ -27,7 +26,7 @@ export function createKVStore() {
   // re-applied on top of the loaded values: persisting immediately would
   // snapshot a near-empty store (wiping kv.json), and the late read would
   // then revert the fresh value in memory.
-  let pendingWrites: Map<string, unknown> | undefined = new Map()
+  let pendingWrites: Record<string, any> | undefined = {}
 
   const loaded = readOptionalJsonState<Record<string, any>>(filePath)
     .then((result) => {
@@ -63,17 +62,15 @@ export function createKVStore() {
         values.theme = "digital-code"
         migrated = true
       }
-      setStore(() => values)
-      flush()
+      setStore(values)
     })
     .finally(() => {
       const buffered = pendingWrites
       pendingWrites = undefined
-      if (buffered?.size) {
-        for (const [key, value] of buffered) setStore(storePath(key, () => value))
-        flush()
+      if (buffered && Object.keys(buffered).length > 0) {
+        for (const [key, value] of Object.entries(buffered)) setStore(key, value)
       }
-      if (migrated || buffered?.size) persist()
+      if (migrated || (buffered && Object.keys(buffered).length > 0)) persist()
       setReady(true)
     })
 
@@ -83,18 +80,18 @@ export function createKVStore() {
 
   function persist() {
     if (persistenceBlocked) return
-    // A write made by a Solid effect settles after that effect returns.
-    // Snapshot in the writer so it also includes changes from that flush.
-    writeQueue = writeQueue.finally(async () => {
-      try {
-        await Filesystem.writeJson(filePath, structuredClone(snapshot(store)))
-        writeFailureShown = false
-      } catch (error) {
-        if (writeFailureShown) return
-        writeFailureShown = true
-        log.warn("failed to persist kv store", { filePath, error })
-      }
-    })
+    const snapshot = structuredClone(unwrap(store))
+    writeQueue = writeQueue.finally(() =>
+      Filesystem.writeJson(filePath, snapshot)
+        .then(() => {
+          writeFailureShown = false
+        })
+        .catch((error) => {
+          if (writeFailureShown) return
+          writeFailureShown = true
+          log.warn("failed to persist kv store", { filePath, error })
+        }),
+    )
   }
 
   const result = {
@@ -105,18 +102,13 @@ export function createKVStore() {
       return store
     },
     signal<T>(name: string, defaultValue: T) {
-      if (store[name] === undefined) setStore(storePath(name, defaultValue))
+      if (store[name] === undefined) setStore(name, defaultValue)
       return [
         function () {
-          return result.get(name, defaultValue)
+          return result.get(name)
         },
-        function setter(next: Exclude<T, Function> | ((previous: T) => T)) {
-          result.set(
-            name,
-            typeof next === "function"
-              ? (current: T | undefined) => (next as (previous: T) => T)(current ?? defaultValue)
-              : next,
-          )
+        function setter(next: Setter<T>) {
+          result.set(name, next)
         },
       ] as const
     },
@@ -124,17 +116,12 @@ export function createKVStore() {
       return store[key] ?? defaultValue
     },
     set(key: string, value: any) {
-      setStore(
-        storePath(key, (current: unknown) => {
-          const next: unknown = typeof value === "function" ? value(current) : value
-          // Replay the value the user saw, rather than rerunning the updater
-          // against a different value when the initial file read finishes.
-          pendingWrites?.set(key, next)
-          return next
-        }),
-      )
-      flush()
-      if (!pendingWrites) persist()
+      setStore(key, value)
+      if (pendingWrites) {
+        pendingWrites[key] = value
+        return
+      }
+      persist()
     },
   }
   return result

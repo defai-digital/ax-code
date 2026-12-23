@@ -9,8 +9,7 @@ import {
   type SlotMode,
   type SlotRegistryOptions,
 } from "@defai-digital/ax-tui"
-import { children, createEffect, createMemo, createSignal, Errored, For, omit, onCleanup } from "solid-js"
-import type { JSX } from "../../jsx-runtime.js"
+import { children, createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, splitProps, type JSX } from "solid-js"
 
 export type { SlotMode }
 type SlotMap = Record<string, object>
@@ -84,8 +83,13 @@ export function Slot<
   TContext extends PluginContext = PluginContext,
   K extends keyof TSlots = keyof TSlots,
 >(props: SolidSlotProps<TSlots, K, TContext>): JSX.Element {
-  const local = props as SolidSlotProps<TSlots, K, TContext>
-  const slotProps = omit(local, "registry", "name", "mode", "children", "pluginFailurePlaceholder")
+  const [local, slotProps] = splitProps(props as SolidSlotProps<TSlots, K, TContext>, [
+    "registry",
+    "name",
+    "mode",
+    "children",
+    "pluginFailurePlaceholder",
+  ])
   const registry = () => local.registry
   const pluginFailurePlaceholder = () => local.pluginFailurePlaceholder
   const [version, setVersion] = createSignal(0)
@@ -94,29 +98,31 @@ export function Slot<
   let disposed = false
 
   // Subscribe reactively so a changed props.registry re-subscribes here too.
-  createEffect(registry, (reg) => {
-    const unsubscribe = reg.subscribe(() => {
-      if (queued) {
-        // A mutation arrived while a bump was queued; remember it so the
-        // microtask re-resolves instead of dropping the update forever.
-        missed = true
-        return
-      }
-      queued = true
-      setVersion((current) => current + 1)
-      queueMicrotask(() => {
-        queued = false
-        if (disposed) return
-        if (missed) {
-          missed = false
-          setVersion((current) => current + 1)
+  createEffect(
+    on(registry, (reg) => {
+      const unsubscribe = reg.subscribe(() => {
+        if (queued) {
+          // A mutation arrived while a bump was queued; remember it so the
+          // microtask re-resolves instead of dropping the update forever.
+          missed = true
+          return
         }
+        queued = true
+        setVersion((current) => current + 1)
+        queueMicrotask(() => {
+          queued = false
+          if (disposed) return
+          if (missed) {
+            missed = false
+            setVersion((current) => current + 1)
+          }
+        })
       })
-    })
-    // Re-resolve against the new registry even if it never notifies.
-    setVersion((current) => current + 1)
-    return unsubscribe
-  })
+      onCleanup(() => unsubscribe())
+      // Re-resolve against the new registry even if it never notifies.
+      setVersion((current) => current + 1)
+    }),
+  )
   onCleanup(() => {
     disposed = true
   })
@@ -207,14 +213,14 @@ export function Slot<
     }
 
     return (
-      <Errored
-        fallback={(error) => {
+      <ErrorBoundary
+        fallback={(error: unknown) => {
           const failure = registry().reportPluginError({
             pluginId: entry.id,
             slot: slotName(),
             phase: "render",
             source: "solid",
-            error: error(),
+            error,
           })
 
           return renderPluginFailurePlaceholder(failure, fallbackOnError)
@@ -222,7 +228,7 @@ export function Slot<
       >
         {(() => {
           // Resolved inside the boundary's children getter so the memo is
-          // owned by the Errored boundary: lazy and reactive plugin throws are
+          // owned by the ErrorBoundary: lazy and reactive plugin throws are
           // caught and reported instead of escaping to the slot owner. The
           // getter runs synchronously while the boundary is created, so
           // onResolved observes emptiness before the slot composes output.
@@ -243,7 +249,7 @@ export function Slot<
             return renderPluginFailurePlaceholder(failure, fallbackOnError)
           }
         })()}
-      </Errored>
+      </ErrorBoundary>
     )
   }
 

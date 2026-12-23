@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { createRoot, flush } from "solid-js"
+import { createRoot } from "solid-js"
 import type { ResilientStreamOptions } from "../../../src/cli/tui/util/resilient-stream"
 
-vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
+vi.mock("solid-js", async () => {
+  const { createRequire } = await import("node:module")
+  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
+})
 vi.mock("../../../src/cli/tui/context/helper", () => ({
   createSimpleContext: (input: { init: (props: unknown) => unknown }) => ({ provider: input.init }),
 }))
@@ -43,11 +46,9 @@ afterEach(() => {
 function setup() {
   return createRoot((dispose) => {
     disposals.push(dispose)
-    const result = SDKProvider({ url: "http://localhost:4096", directory: "/workspace/a" }) as unknown as ReturnType<
+    return SDKProvider({ url: "http://localhost:4096", directory: "/workspace/a" }) as unknown as ReturnType<
       typeof useSDK
     >
-    flush()
-    return result
   })
 }
 

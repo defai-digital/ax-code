@@ -19,103 +19,18 @@ const { TuiConfigProvider } = await import("../src/cli/tui/context/tui-config")
 const { LanguageProvider } = await import("../src/cli/tui/context/language")
 const { ThemeProvider } = await import("../src/cli/tui/context/theme")
 const { KeybindProvider } = await import("../src/cli/tui/context/keybind")
-const { RouteOutlet, RouteProvider, useRoute } = await import("../src/cli/tui/context/route")
 const { ToastProvider } = await import("../src/cli/tui/ui/toast")
 const { DialogProvider, DialogStack, useDialog } = await import("../src/cli/tui/ui/dialog")
 const { CommandProvider, useCommandDialog } = await import("../src/cli/tui/component/dialog-command")
 const { createCommandExecutor } = await import("../src/cli/tui/component/command-execution")
 const { DialogSelect } = await import("../src/cli/tui/ui/dialog-select")
 const { Keybinds } = await import("../src/config/schema")
-const { createEffect, createRoot, createSignal, flush, onCleanup, Show } = await import("solid-js")
+const { createEffect, createRoot, createSignal } = await import("solid-js")
 const { DialogPrivateGpuConnect } = await import("../src/cli/tui/component/dialog-private-gpu")
 const { PRIVATE_GPU_VENDORS } = await import("../src/provider/private-gpu/presets")
 const { DialogImagePreview } = await import("../src/cli/tui/ui/dialog-image-preview")
 const { ImagePreviewLink } = await import("../src/cli/tui/ui/image-preview-link")
 const { ImageRenderable, TextareaRenderable, getCommandRegistry } = await import("ax-tui")
-
-async function checkRouteOutlet(): Promise<void> {
-  let navigate!: ReturnType<typeof useRoute>["navigate"]
-  const [loaded, setLoaded] = createSignal(false)
-  let homeDisposals = 0
-  let sessionMounts = 0
-  let sessionDisposals = 0
-  function HomeFixture() {
-    onCleanup(() => homeDisposals++)
-    return (
-      <>
-        <box flexGrow={1}>
-          <text>Home screen</text>
-        </box>
-        <text>Home footer</text>
-      </>
-    )
-  }
-  function SessionFixture() {
-    sessionMounts++
-    onCleanup(() => sessionDisposals++)
-    return (
-      <box flexDirection="row" justifyContent="space-between" height="100%">
-        <text>Session transcript</text>
-        <text>Session sidebar</text>
-      </box>
-    )
-  }
-
-  function Routes() {
-    navigate = useRoute().navigate
-    return (
-      <box width="100%" height="100%">
-        <RouteOutlet
-          home={<HomeFixture />}
-          session={
-            <Show when={loaded()} fallback={<text>Loading session</text>}>
-              <SessionFixture />
-            </Show>
-          }
-        />
-      </box>
-    )
-  }
-
-  const setup = await testRender(
-    () => (
-      <RouteProvider>
-        <Routes />
-      </RouteProvider>
-    ),
-    { width: 160, height: 8 },
-  )
-  try {
-    await setup.renderOnce()
-    assert(setup.captureCharFrame().includes("Home screen"))
-    navigate({ type: "session", sessionID: "ses_route_outlet" })
-    await setup.flush()
-    await setup.renderOnce()
-    const loading = setup.captureCharFrame()
-    assert(loading.includes("Loading session"))
-    assert(!loading.includes("Home screen") && !loading.includes("Home footer"))
-    assert.equal(homeDisposals, 1, "navigation must dispose Home before loading the session")
-    assert.equal(sessionMounts, 0, "the session must mount only after the route has loaded")
-
-    setLoaded(true)
-    await setup.flush()
-    await setup.renderOnce()
-    const session = setup.captureCharFrame()
-    assert(!session.includes("Home screen") && !session.includes("Loading session"))
-    assert(session.includes("Session transcript") && session.includes("Session sidebar"))
-    assert.equal(sessionMounts, 1)
-
-    navigate({ type: "home" })
-    await setup.flush()
-    await setup.renderOnce()
-    const home = setup.captureCharFrame()
-    assert(home.includes("Home screen"))
-    assert(!home.includes("Session transcript") && !home.includes("Session sidebar"))
-    assert.equal(sessionDisposals, 1)
-  } finally {
-    setup.renderer.destroy()
-  }
-}
 
 const { useSessionImagePreview, sessionImageAttachments } = await import("../src/cli/tui/routes/session/image-preview")
 const [imageSession, setImageSession] = createSignal("session_preview")
@@ -184,12 +99,9 @@ function Controls() {
       onSelect: () => backgroundCommands++,
     },
   ])
-  createEffect(
-    () => kv.ready,
-    (value) => {
-      ready = value
-    },
-  )
+  createEffect(() => {
+    ready = kv.ready
+  })
   return null
 }
 function Providers(props: ParentProps) {
@@ -227,33 +139,6 @@ try {
   const background = new InputRenderable(setup.renderer, { id: "background-editor", width: 30 })
   setup.renderer.root.add(background)
   background.focus()
-  const closedDialogs: string[] = []
-  dialog.replace(() => <text>First dialog</text>, () => closedDialogs.push("first"))
-  dialog.replace(() => <text>Second dialog</text>, () => closedDialogs.push("second"))
-  dialog.clear()
-  await setup.flush()
-  assert.deepEqual(closedDialogs, ["first", "second"], "same-turn replacements and dismissal close every dialog once")
-  assert.equal(dialog.stack.length, 0)
-  assert.equal(setup.renderer.currentFocusedRenderable?.id, background.id)
-
-  dialog.replace(() => <input focused value="First modal input" />)
-  await setup.flush()
-  assert.notEqual(setup.renderer.currentFocusedRenderable, background)
-  dialog.clear()
-  dialog.replace(() => <input focused value="Replacement modal input" />)
-  await setup.flush()
-  dialog.clear()
-  await setup.flush()
-  assert.equal(setup.renderer.currentFocusedRenderable?.id, background.id, "immediate replacement preserves original focus")
-
-  let keyboardClosures = 0
-  dialog.replace(() => <text>Keyboard dismissal</text>, () => keyboardClosures++)
-  await setup.flush()
-  setup.mockInput.pressKey("c", { ctrl: true })
-  setup.mockInput.pressKey("c", { ctrl: true })
-  await setup.flush()
-  assert.equal(keyboardClosures, 1, "repeated Ctrl+C closes one dialog once")
-
   let confirmed = 0
   for (let repeat = 0; repeat < 3; repeat++) {
     dialog.replace(() => (
@@ -266,11 +151,11 @@ try {
       />
     ))
     await setup.flush()
-    const first: Renderable | null = setup.renderer.currentFocusedRenderable
+    const first = setup.renderer.currentFocusedRenderable
     assert(first instanceof TextareaRenderable)
     setup.mockInput.pressKey("TAB")
     await setup.flush()
-    const second: Renderable | null = setup.renderer.currentFocusedRenderable
+    const second = setup.renderer.currentFocusedRenderable
     assert(second instanceof TextareaRenderable && second !== first)
     setup.mockInput.pressKey("TAB", { shift: true })
     await setup.flush()
@@ -435,11 +320,9 @@ try {
       return dispose
     })
   const retireOwner = registerOwnerProbe(() => retiredCalls++)
-  flush()
   const retiredAction = commandAPI.trigger("test.replaced-owner")
   retireOwner()
   const removeReplacement = registerOwnerProbe(() => replacementCalls++)
-  flush()
   assert.equal((await retiredAction)?.status, "stale-context")
   assert.equal(retiredCalls, 0)
   assert.equal(replacementCalls, 0, "retired commands must not invoke a new owner with the same value")
@@ -503,20 +386,16 @@ try {
   const metadata = registry.search("test.async").find((entry) => entry.id.includes("test.async"))!
   assert.equal(metadata.title, "Renamed probe")
   setProbeEnabled(false)
-  flush()
   await setup.flush()
   assert.equal((await registry.execute(metadata.id)).status, "disabled")
   assert.equal(actionCalls, 1)
   setProbeEnabled(true)
-  flush()
   await setup.flush()
   const disabledDuringRefresh = commandAPI.trigger("test.async")
   setProbeEnabled(false)
-  flush()
   assert.equal((await disabledDuringRefresh)?.status, "disabled")
   assert.equal(actionCalls, 1, "a catalog refresh must recheck the live enabled state")
   setProbeEnabled(true)
-  flush()
   await setup.flush()
   commandAction = async () => {
     throw new Error("Expected command failure")
@@ -551,7 +430,6 @@ try {
   await setup.flush()
   commandScope = "session-c"
   dialog.replace(() => <text>Current dialog</text>)
-  flush()
   const currentDialog = dialog.stack.at(-1)
   delayed.resolve()
   await late
@@ -803,7 +681,6 @@ try {
   setup.renderer.destroy()
   assert.equal((await shutdown.execute(recoveryEntries[0]!, "trigger")).status, "disposed")
   shutdown.dispose()
-  await checkRouteOutlet()
   console.log(
     "AX TUI 2.1 adoption: modal Tab/Shift+Tab, mouse field focus, prompt restoration, PNG fallback/error, repeated disposal, command execution and picker parity passed",
   )

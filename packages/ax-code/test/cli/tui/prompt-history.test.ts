@@ -1,11 +1,27 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { storePath } from "@solidjs/signals"
-import { createRoot, createSignal, flush } from "solid-js"
-import { createStore } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
+import { createStore } from "solid-js/store"
 import { PromptHistoryProvider, type usePromptHistory } from "../../../src/cli/tui/component/prompt/history"
 import type { PromptInfo } from "../../../src/cli/tui/component/prompt/prompt-info"
 
-vi.mock("solid-js", async () => await import("ax-tui/solid/runtime"))
+vi.mock("solid-js", async () => {
+  const { createRequire } = await import("node:module")
+  return createRequire(import.meta.url)("solid-js/dist/solid.cjs") as typeof import("solid-js")
+})
+vi.mock("solid-js/store", async () => {
+  const { createRequire } = await import("node:module")
+  const require = createRequire(import.meta.url)
+  require("solid-js/dist/solid.cjs")
+  const runtimePath = require.resolve("solid-js")
+  const previous = require.cache[runtimePath]
+  require.cache[runtimePath] = require.cache[require.resolve("solid-js/dist/solid.cjs")]
+  try {
+    return require("solid-js/store/dist/store.cjs") as typeof import("solid-js/store")
+  } finally {
+    if (previous) require.cache[runtimePath] = previous
+    else delete require.cache[runtimePath]
+  }
+})
 vi.mock("../../../src/cli/tui/context/helper", () => ({
   createSimpleContext: (input: { init: () => unknown }) => ({ provider: input.init }),
 }))
@@ -51,15 +67,7 @@ function setup() {
     const [directory, setDirectory] = createSignal("/project-a")
     mocked.directory = directory
     const history = PromptHistoryProvider({}) as unknown as ReturnType<typeof usePromptHistory>
-    flush()
-    return {
-      history,
-      setDirectory: (value: string) => {
-        setDirectory(value)
-        flush()
-        flush()
-      },
-    }
+    return { history, setDirectory }
   })
 }
 
@@ -93,27 +101,9 @@ describe("prompt history recall", () => {
     }
     history.append(original)
     const [composer, setComposer] = createStore({ prompt: history.move(-1, "")! })
-    setComposer(storePath("prompt", "input", "edited prompt"))
-    flush()
-    setComposer(storePath("prompt", "parts", 0, { type: "text", text: "edited attachment" }))
-    flush()
+    setComposer("prompt", "input", "edited prompt")
+    setComposer("prompt", "parts", 0, { type: "text", text: "edited attachment" })
     expect(composer.prompt.input).toBe("edited prompt")
-    expect(history.move(-1, "")).toEqual(original)
-  })
-
-  test("saves submitted parts from a Solid store before clearing the composer", () => {
-    const { history } = setup()
-    const original: PromptInfo = {
-      input: "draft with attachment",
-      mode: "normal",
-      parts: [{ type: "text", text: "attachment" }],
-    }
-    const [composer, setComposer] = createStore({ prompt: original })
-
-    history.append({ ...composer.prompt, mode: "normal" })
-    setComposer(storePath("prompt", { input: "", parts: [] }))
-    flush()
-
     expect(history.move(-1, "")).toEqual(original)
   })
 

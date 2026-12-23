@@ -2,7 +2,7 @@ import { english, type Translate } from "../i18n"
 import { useLanguage } from "@tui/context/language"
 import z from "zod"
 import { TextareaRenderable, TextAttributes, type BoxRenderable } from "ax-tui"
-import { createSignal, onCleanup, onSettled } from "solid-js"
+import { createSignal, onCleanup, onMount } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import { DialogPrompt } from "@tui/ui/dialog-prompt"
@@ -218,10 +218,10 @@ function DialogCustomApiConnect(props: {
     }
   })
 
-  onSettled(() => {
+  onMount(() => {
     dialog.setSize("medium")
     const cancel = scheduleMicrotaskTask(focusActive, { name: "custom-api-connect-focus" })
-    return cancel
+    onCleanup(cancel)
   })
 
   const fieldLabel = (id: "baseURL" | "apiKey", label: string) => (

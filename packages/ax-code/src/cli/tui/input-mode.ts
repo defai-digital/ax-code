@@ -1,4 +1,4 @@
-import { createEffect } from "solid-js"
+import { createEffect, on } from "solid-js"
 import { win32DisableProcessedInput } from "./win32"
 
 type RawModeInput = {
@@ -51,10 +51,12 @@ export function useResizeInputRecovery(
   },
 ) {
   createEffect(
-    () => resizeSignature(dimensions()),
-    () => {
-      restore()
-    },
+    on(
+      () => resizeSignature(dimensions()),
+      () => {
+        restore()
+      },
+    ),
   )
 }
 

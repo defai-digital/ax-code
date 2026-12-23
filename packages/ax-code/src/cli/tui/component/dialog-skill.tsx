@@ -1,9 +1,9 @@
 import { useLanguage } from "@tui/context/language"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
-import { createMemo } from "solid-js"
+import { createResource, createMemo } from "solid-js"
 import { useDialog } from "@tui/ui/dialog"
 import { useSDK } from "@tui/context/sdk"
-import { createAbortableAsyncComputation } from "../util/abortable-resource"
+import { createAbortableResourceFetcher } from "../util/abortable-resource"
 import { normalizeDialogSkills } from "./skill-list-data"
 
 export type DialogSkillProps = {
@@ -17,13 +17,12 @@ export function DialogSkill(props: DialogSkillProps) {
   const sdk = useSDK()
   dialog.setSize("large")
 
-  const fetchSkills = createAbortableAsyncComputation(async (_ready: true, signal) => {
-    const result = await sdk.client.app.skills(undefined, { signal })
-    return normalizeDialogSkills(result.data)
-  })
-  const skills = createMemo<Awaited<ReturnType<typeof fetchSkills>>>((previous) => fetchSkills(true, previous), {
-    loadingValue: undefined,
-  })
+  const [skills] = createResource(
+    createAbortableResourceFetcher(async (_ready: true, signal) => {
+      const result = await sdk.client.app.skills(undefined, { signal })
+      return normalizeDialogSkills(result.data)
+    }),
+  )
 
   const options = createMemo<DialogSelectOption<string>[]>(() => {
     const list = skills() ?? []

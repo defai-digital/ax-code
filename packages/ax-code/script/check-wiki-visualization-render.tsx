@@ -54,12 +54,9 @@ function Probe() {
   sdk = useSDK()
   useLanguage().setLocale("en")
   const kv = useKV()
-  createEffect(
-    () => kv.ready,
-    (value) => {
-      ready = value
-    },
-  )
+  createEffect(() => {
+    ready = kv.ready
+  })
   return <text>{wiki.opening() ? "Opening fixture" : "Ready fixture"}</text>
 }
 const { createEffect } = await import("solid-js")

@@ -10,7 +10,7 @@ import ts from "@babel/preset-typescript"
 // @ts-expect-error - Types not important.
 import moduleResolver from "babel-plugin-module-resolver"
 // @ts-expect-error - Types not important.
-import solid from "@solidjs/babel-plugin"
+import solid from "babel-preset-solid"
 
 export type ResolveImportPath = (specifier: string) => string | null
 
@@ -38,7 +38,9 @@ export function isNodeModulesPath(path: string): boolean {
 export function resolveNodeSolidRuntimeImport(specifier: string): string | null {
   switch (specifier) {
     case "solid-js":
-      return "@defai-digital/ax-tui/solid/runtime"
+      return "solid-js/dist/solid.js"
+    case "solid-js/store":
+      return "solid-js/store/dist/store.js"
     default:
       return null
   }
@@ -62,7 +64,7 @@ export async function transformSolidSource(code: string, options: TransformSolid
   const presets = []
 
   if (jsxPattern.test(filename)) {
-    plugins.push([
+    presets.push([
       solid,
       {
         moduleName: options.moduleName ?? "@defai-digital/ax-tui/solid",

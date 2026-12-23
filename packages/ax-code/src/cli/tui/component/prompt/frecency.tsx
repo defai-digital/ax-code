@@ -2,9 +2,8 @@ import path from "path"
 import { Global } from "@/global"
 import { Filesystem } from "@/util/filesystem"
 import { FileLock } from "@/util/filelock"
-import { storePath } from "@solidjs/signals"
-import { onSettled } from "solid-js"
-import { createStore, flush, reconcile } from "solid-js"
+import { onCleanup, onMount } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { createSimpleContext } from "../../context/helper"
 import { appendFile, rename, writeFile } from "fs/promises"
 import { scheduleDeferredStartupTask } from "@tui/util/startup-task"
@@ -122,17 +121,14 @@ export const { use: useFrecency, provider: FrecencyProvider } = createSimpleCont
         .slice(0, MAX_FRECENCY_ENTRIES)
       // reconcile replaces the record: a plain setStore merges objects and
       // would keep the trimmed keys, growing the store past the cap forever.
-      setStore(($store) => {
-        reconcile(Object.fromEntries(sorted))($store["data"])
-      })
-      flush()
+      setStore("data", reconcile(Object.fromEntries(sorted)))
       writesSinceCompact = 0
       // Enqueue the rewrite now: the write chain runs it after every pending
       // append, and any later append lands after it instead of being clobbered.
       void persistFrecency(Object.fromEntries(sorted))
     }
 
-    onSettled(() => {
+    onMount(() => {
       const cancel = scheduleDeferredStartupTask(
         async () => {
           const latest = await locked(() => readFrecencyEntries()).catch((error) => {
@@ -159,13 +155,14 @@ export const { use: useFrecency, provider: FrecencyProvider } = createSimpleCont
 
           const trimmed = [...merged.values()].sort((a, b) => b.lastOpen - a.lastOpen).slice(0, MAX_FRECENCY_ENTRIES)
 
-          setStore(($store) => {
+          setStore(
+            "data",
             reconcile(
               Object.fromEntries(
                 trimmed.map((entry) => [entry.path, { frequency: entry.frequency, lastOpen: entry.lastOpen }]),
               ),
-            )($store["data"])
-          })
+            ),
+          )
           writesSinceCompact = 0
 
           // Merge back under the lock even when nothing parsed so a fully
@@ -181,7 +178,7 @@ export const { use: useFrecency, provider: FrecencyProvider } = createSimpleCont
           delayMs: FRECENCY_LOAD_DELAY_MS,
         },
       )
-      return cancel
+      onCleanup(cancel)
     })
 
     function updateFrecency(filePath: string) {
@@ -190,8 +187,7 @@ export const { use: useFrecency, provider: FrecencyProvider } = createSimpleCont
         frequency: (store.data[absolutePath]?.frequency || 0) + 1,
         lastOpen: Date.now(),
       }
-      setStore(storePath("data", absolutePath, newEntry))
-      flush()
+      setStore("data", absolutePath, newEntry)
       writesSinceCompact += 1
       // The write chain keeps this append ordered against compact rewrites.
       void locked(async () => {

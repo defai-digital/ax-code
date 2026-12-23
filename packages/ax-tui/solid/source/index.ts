@@ -47,16 +47,15 @@ const mountSolidRoot = (renderer: CliRenderer, node: () => JSX.Element) => {
   }
 
   const before = new Set(Renderable.renderablesByNumber.keys())
-  let content: JSX.Element | undefined
   try {
     dispose = renderInternal(
       () =>
-        createComponent(RendererContext, {
+        createComponent(RendererContext.Provider, {
           get value() {
             return renderer
           },
           get children() {
-            return (content ??= (createComponent as any)(node, {}))
+            return (createComponent as any)(node, {})
           },
         }),
       renderer.root,

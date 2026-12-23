@@ -1,4 +1,5 @@
 import { english, type Translate, type MessageKey } from "../../i18n"
+import { produce } from "solid-js/store"
 import type { Session } from "@ax-code/sdk/v2"
 import type { TextareaRenderable } from "ax-tui"
 import { DiagnosticLog } from "@/debug/diagnostic-log"
@@ -35,15 +36,11 @@ import { isPromptExitCommand, promptSubmissionView } from "./view-model"
 import type { PromptInfo } from "./history"
 import { webMcpServers } from "../webmcp-chip-model"
 import { WEBMCP_HINT_KEY, webMcpHintDue } from "../webmcp-enable-model"
-import type { StoreSetter } from "solid-js"
-import { storePath } from "@solidjs/signals"
-import type { SyncStoreState } from "../../context/sync-state"
 
 type PromptSubmitStore = {
   prompt: PromptInfo
   mode: "normal" | "shell"
   extmarkToPartIndex: Map<number, number>
-  placeholder: number
 }
 
 type PromptSubmitComposer = Pick<TextareaRenderable, "clear"> &
@@ -70,7 +67,7 @@ export type PromptSubmitHost = {
   conversationSystem?: () => string | undefined
   input: PromptSubmitComposer
   store: PromptSubmitStore
-  setStore: StoreSetter<PromptSubmitStore>
+  setStore: <Key extends keyof PromptSubmitStore>(key: Key, value: PromptSubmitStore[Key]) => void
   setExpandedPastes: (value: Set<number>) => void
   promptPartTypeId: () => number
   inputBlocked: () => boolean
@@ -108,7 +105,7 @@ export type PromptSubmitHost = {
       config?: { modes?: WorkModeConfig; mcp?: unknown } | undefined
       mcp?: Record<string, { status?: string } | undefined>
     }
-    set: StoreSetter<SyncStoreState>
+    set: (key: "session", update: (sessions: Session[]) => Session[]) => void
   }
   sdk: PromptSubmitSdk
   route: { navigate: (route: { type: "session"; sessionID: string }) => void }
@@ -192,9 +189,12 @@ export function createPromptSubmitController(host: PromptSubmitHost) {
   }
 
   function upsertSessionInStore(session: Session) {
-    host.sync.set((draft) => {
-      upsert(draft.session, session)
-    })
+    host.sync.set(
+      "session",
+      produce((draft: Session[]) => {
+        upsert(draft, session)
+      }),
+    )
   }
 
   function cancelPendingSubmit(message = t("error.cancelled")) {
@@ -599,13 +599,11 @@ export function createPromptSubmitController(host: PromptSubmitHost) {
         return
       }
       input.extmarks.clear()
-      setStore(
-        storePath("prompt", {
-          input: "",
-          parts: [],
-        }),
-      )
-      setStore(storePath("extmarkToPartIndex", new Map()))
+      setStore("prompt", {
+        input: "",
+        parts: [],
+      })
+      setStore("extmarkToPartIndex", new Map())
       setExpandedPastes(new Set<number>())
       props.onSubmit?.()
       input.clear()
@@ -760,7 +758,7 @@ export function createPromptSubmitController(host: PromptSubmitHost) {
             command: submitText,
           },
         })
-        setStore(storePath("mode", "normal"))
+        setStore("mode", "normal")
       } else if (workRouted.kind === "command" || (slashName && sync.data.command.some((x) => x.name === slashName))) {
         // Remove only the command and its first horizontal separator; preserve
         // additional spaces, newlines, and indentation in the argument body.

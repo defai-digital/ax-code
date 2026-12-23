@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createStore, flush } from "solid-js"
 import { promptCommands, type PromptCommandsInput } from "../../../src/cli/tui/component/prompt/prompt-commands"
 import { askBtwSideQuestion, btwRequestFactory } from "../../../src/cli/tui/component/dialog-btw"
 import type { DialogContext } from "../../../src/cli/tui/ui/dialog"
@@ -22,7 +21,7 @@ function setup() {
   const dialog = { clear: vi.fn(), stack: [], replace: vi.fn() } as unknown as DialogContext
   const host: PromptCommandsInput = {
     input: () => current!,
-    store: { mode: "normal", prompt: { input: "draft", parts: [] }, extmarkToPartIndex: new Map([[1, 0]]) },
+    store: { mode: "normal", prompt: { input: "draft", parts: [] } },
     setStore: vi.fn(),
     setExpandedPastes: vi.fn(),
     submit: vi.fn(),
@@ -47,9 +46,6 @@ function setup() {
 describe("prompt command lifecycle", () => {
   test("resolves the composer after command registration and before clearing a prompt", async () => {
     const { host, composer, dialog, mount } = setup()
-    const [store, setStore] = createStore(host.store)
-    host.store = store
-    host.setStore = setStore
     const commands = promptCommands(host)
     mount()
 
@@ -57,9 +53,7 @@ describe("prompt command lifecycle", () => {
 
     expect(composer.clear).toHaveBeenCalledOnce()
     expect(composer.extmarks.clear).toHaveBeenCalledOnce()
-    flush()
-    expect(store.prompt).toEqual({ input: "", parts: [] })
-    expect(store.extmarkToPartIndex.size).toBe(0)
+    expect(host.setStore).toHaveBeenCalledWith("prompt", { input: "", parts: [] })
   })
 
   test("resolves the mounted composer before submitting from a command", async () => {

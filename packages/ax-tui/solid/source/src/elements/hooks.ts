@@ -1,20 +1,6 @@
-import {
-  engine,
-  PasteEvent,
-  Selection,
-  Timeline,
-  type CliRenderer,
-  type KeyEvent,
-  type TimelineOptions,
-} from "@defai-digital/ax-tui"
-import { createContext, createSignal, onCleanup, onSettled, useContext } from "solid-js"
-import {
-  getOverlayManager,
-  RenderableEvents,
-  type OverlayHandle,
-  type OverlayOptions,
-  type Renderable,
-} from "@defai-digital/ax-tui"
+import { engine, PasteEvent, Selection, Timeline, type CliRenderer, type KeyEvent, type TimelineOptions } from "@defai-digital/ax-tui"
+import { createContext, createSignal, onCleanup, onMount, useContext } from "solid-js"
+import { getOverlayManager, RenderableEvents, type OverlayHandle, type OverlayOptions, type Renderable } from "@defai-digital/ax-tui"
 import { getKeymap, type KeymapLayer } from "@defai-digital/ax-tui"
 
 export const RendererContext = createContext<CliRenderer>()
@@ -53,9 +39,7 @@ export const useKeymap = () => {
       return remove
     },
     getActiveBindings: () => keymap.getActiveBindings(),
-    get pendingKeys() {
-      return keymap.pendingKeys
-    },
+    get pendingKeys() { return keymap.pendingKeys },
     cancelSequence: () => {
       if (!disposed) keymap.cancelSequence()
     },
@@ -76,9 +60,7 @@ export const useOverlay = (): { show: (content: Renderable, options?: OverlayOpt
     show(content, options) {
       if (disposed) throw new Error("Overlay owner is disposed")
       const handle = manager.show(content, options)
-      const forget = () => {
-        handles.delete(scoped)
-      }
+      const forget = () => { handles.delete(scoped) }
       const scoped: OverlayHandle = {
         ...handle,
         close() {
@@ -99,9 +81,12 @@ export const useOverlay = (): { show: (content: Renderable, options?: OverlayOpt
 export const onResize = (callback: (width: number, height: number) => void) => {
   const renderer = useRenderer()
 
-  onSettled(() => {
+  onMount(() => {
     renderer.on("resize", callback)
-    return () => renderer.off("resize", callback)
+  })
+
+  onCleanup(() => {
+    renderer.off("resize", callback)
   })
 }
 
@@ -145,16 +130,17 @@ export interface UseKeyboardOptions {
 export const useKeyboard = (callback: (key: KeyEvent) => void, options?: UseKeyboardOptions) => {
   const renderer = useRenderer()
   const keyHandler = renderer.keyInput
-  onSettled(() => {
+  onMount(() => {
     keyHandler.on("keypress", callback)
     if (options?.release) {
       keyHandler.on("keyrelease", callback)
     }
-    return () => {
-      keyHandler.off("keypress", callback)
-      if (options?.release) {
-        keyHandler.off("keyrelease", callback)
-      }
+  })
+
+  onCleanup(() => {
+    keyHandler.off("keypress", callback)
+    if (options?.release) {
+      keyHandler.off("keyrelease", callback)
     }
   })
 }
@@ -162,9 +148,12 @@ export const useKeyboard = (callback: (key: KeyEvent) => void, options?: UseKeyb
 export const usePaste = (callback: (event: PasteEvent) => void) => {
   const renderer = useRenderer()
   const keyHandler = renderer.keyInput
-  onSettled(() => {
+  onMount(() => {
     keyHandler.on("paste", callback)
-    return () => keyHandler.off("paste", callback)
+  })
+
+  onCleanup(() => {
+    keyHandler.off("paste", callback)
   })
 }
 
@@ -176,42 +165,52 @@ export const useKeyHandler = useKeyboard
 export const onFocus = (callback: () => void) => {
   const renderer = useRenderer()
 
-  onSettled(() => {
+  onMount(() => {
     renderer.on("focus", callback)
-    return () => renderer.off("focus", callback)
+  })
+
+  onCleanup(() => {
+    renderer.off("focus", callback)
   })
 }
 
 export const onBlur = (callback: () => void) => {
   const renderer = useRenderer()
 
-  onSettled(() => {
+  onMount(() => {
     renderer.on("blur", callback)
-    return () => renderer.off("blur", callback)
+  })
+
+  onCleanup(() => {
+    renderer.off("blur", callback)
   })
 }
 
 export const useSelectionHandler = (callback: (selection: Selection) => void) => {
   const renderer = useRenderer()
 
-  onSettled(() => {
+  onMount(() => {
     renderer.on("selection", callback)
-    return () => renderer.off("selection", callback)
+  })
+
+  onCleanup(() => {
+    renderer.off("selection", callback)
   })
 }
 
 export const useTimeline = (options: TimelineOptions = {}): Timeline => {
   const timeline = new Timeline(options)
 
-  onSettled(() => {
+  onMount(() => {
     if (options.autoplay !== false) {
       timeline.play()
     }
     engine.register(timeline)
-    return () => {
-      timeline.pause()
-      engine.unregister(timeline)
-    }
+  })
+
+  onCleanup(() => {
+    timeline.pause()
+    engine.unregister(timeline)
   })
 
   return timeline

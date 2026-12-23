@@ -13,8 +13,7 @@ import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogSelect } from "@tui/ui/dialog-select"
 import { useRoute } from "@tui/context/route"
 import { useSync } from "@tui/context/sync"
-import { storePath } from "@solidjs/signals"
-import { createMemo, createSignal, latest, onSettled, Show, For } from "solid-js"
+import { createMemo, createSignal, createResource, onMount, Show, For } from "solid-js"
 import { Locale } from "@/util/locale"
 import { useKeybind } from "../context/keybind"
 import { useTheme } from "../context/theme"
@@ -24,7 +23,7 @@ import { DialogSessionRename } from "./dialog-session-rename"
 import { createDebouncedSignal } from "../util/signal"
 import { Spinner } from "./spinner"
 import { useToast } from "../ui/toast"
-import { createAbortableAsyncComputation } from "../util/abortable-resource"
+import { createAbortableResourceFetcher } from "../util/abortable-resource"
 import { Log } from "@/util/log"
 import type { Session } from "@ax-code/sdk/v2"
 import {
@@ -62,39 +61,39 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
   const [toDelete, setToDelete] = createSignal<string>()
   const [search, setSearch] = createDebouncedSignal("", 150)
 
-  const fetchListed = createAbortableAsyncComputation<string | undefined, Session[]>(
-    async (workspaceID: string | undefined, signal, previous) => {
-      if (!workspaceID) return undefined
-      try {
-        const result = await sdk.client.session.list({ directory: workspaceID, roots: true }, { signal })
-        if (result.error) {
-          if (!signal.aborted) {
-            log.warn("workspace session list load failed", { error: result.error, workspaceID })
-            toast.show({
-              message: requestErrorMessage(result.error, "Failed to load workspace sessions"),
-              variant: "error",
-            })
+  const [listed, listedActions] = createResource(
+    () => props.workspaceID,
+    createAbortableResourceFetcher<string | undefined, Session[]>(
+      async (workspaceID: string | undefined, signal, info) => {
+        if (!workspaceID) return undefined
+        try {
+          const result = await sdk.client.session.list({ directory: workspaceID, roots: true }, { signal })
+          if (result.error) {
+            if (!signal.aborted) {
+              log.warn("workspace session list load failed", { error: result.error, workspaceID })
+              toast.show({
+                message: requestErrorMessage(result.error, "Failed to load workspace sessions"),
+                variant: "error",
+              })
+            }
+            return info.value
           }
-          return previous
+          return normalizeDialogSessions(result.data)
+        } catch (error) {
+          log.warn("workspace session list load failed", { error, workspaceID })
+          toast.show({
+            message: error instanceof Error ? error.message : "Failed to load workspace sessions",
+            variant: "error",
+          })
+          return info.value
         }
-        return normalizeDialogSessions(result.data)
-      } catch (error) {
-        log.warn("workspace session list load failed", { error, workspaceID })
-        toast.show({
-          message: error instanceof Error ? error.message : "Failed to load workspace sessions",
-          variant: "error",
-        })
-        return previous
-      }
-    },
-  )
-  const [listed, setListed] = createSignal<Session[] | undefined>(
-    (previous) => fetchListed(props.workspaceID, previous),
-    { loadingValue: undefined },
+      },
+    ),
   )
 
-  const fetchSearchResults = createAbortableAsyncComputation<string, Session[]>(
-    async (query: string, signal, previous) => {
+  const [searchResults] = createResource(
+    search,
+    createAbortableResourceFetcher<string, Session[]>(async (query: string, signal, info) => {
       if (!query || props.localOnly) return undefined
       try {
         const result = await sdk.client.session.list(
@@ -118,7 +117,7 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
               variant: "error",
             })
           }
-          return previous
+          return info.value
         }
         return normalizeDialogSessions(result.data)
       } catch (error) {
@@ -131,20 +130,17 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
           message: error instanceof Error ? error.message : "Failed to search sessions",
           variant: "error",
         })
-        return previous
+        return info.value
       }
-    },
+    }),
   )
-  const searchResults = createMemo<Session[] | undefined>((previous) => fetchSearchResults(search(), previous), {
-    loadingValue: undefined,
-  })
 
   const currentSessionID = createMemo(() => (route.data.type === "session" ? route.data.sessionID : undefined))
 
   const sessions = createMemo<Session[]>(() => {
-    const results = latest(searchResults)
+    const results = searchResults()
     if (results) return results
-    if (props.workspaceID) return latest(listed) ?? []
+    if (props.workspaceID) return listed() ?? []
     if (props.localOnly)
       return sync.data.session.filter(
         (session) => session.directory === localWorkspaceDirectory(sdk.directory, sync.data.path.directory),
@@ -167,7 +163,7 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
     const allSessions = sessions()
       .filter((x: Session) => {
         if (x.parentID !== undefined) return false
-        if (props.workspaceID && latest(listed)) return true
+        if (props.workspaceID && listed()) return true
         if (props.workspaceID) return x.directory === props.workspaceID
         if (props.localOnly) return x.directory === localWorkspaceDirectory(sdk.directory, sync.data.path.directory)
         return true
@@ -234,7 +230,7 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
     })
   })
 
-  onSettled(() => {
+  onMount(() => {
     dialog.setSize("large")
   })
 
@@ -324,16 +320,14 @@ export function DialogSessionList(props: { workspaceID?: string; localOnly?: boo
                   return
                 }
                 if (props.workspaceID) {
-                  setListed((sessions: Session[] | undefined) =>
+                  listedActions.mutate((sessions: Session[] | undefined) =>
                     sessions?.filter((session: Session) => session.id !== option.value),
                   )
                   return
                 }
                 sync.set(
-                  storePath(
-                    "session",
-                    sync.data.session.filter((session) => session.id !== option.value),
-                  ),
+                  "session",
+                  sync.data.session.filter((session) => session.id !== option.value),
                 )
                 return
               }

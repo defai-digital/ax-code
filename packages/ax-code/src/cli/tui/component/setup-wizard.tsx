@@ -1,5 +1,5 @@
 import { useTerminalDimensions } from "ax-tui/solid"
-import { onSettled, Show } from "solid-js"
+import { onMount, Show } from "solid-js"
 import { useLanguage } from "../context/language"
 import { useKV } from "../context/kv"
 import { useTheme } from "../context/theme"
@@ -15,7 +15,7 @@ export function SetupWizard(props: { guidance: SetupGuidance; onLanguages: () =>
   const kv = useKV()
   const dialog = useDialog()
   const { theme } = useTheme()
-  onSettled(() => kv.set("setup_seen_v1", true))
+  onMount(() => kv.set("setup_seen_v1", true))
   const ready = () => props.guidance.state === "selected"
   return (
     <>

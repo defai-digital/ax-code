@@ -1,6 +1,5 @@
-import { storePath } from "@solidjs/signals"
-import { createEffect, flush, onSettled } from "solid-js"
-import { createStore, snapshot } from "solid-js"
+import { createEffect, on, onCleanup, onMount } from "solid-js"
+import { createStore, produce, unwrap } from "solid-js/store"
 import { createSimpleContext } from "../../context/helper"
 import { scheduleDeferredStartupTask } from "@tui/util/startup-task"
 import { optionalStateErrorMessage, shouldSurfaceOptionalStateError } from "@tui/util/optional-state"
@@ -107,14 +106,16 @@ export const { use: usePromptHistory, provider: PromptHistoryProvider } = create
         return []
       })
       if (generation !== loadGeneration) return
-      setStore((draft) => {
-        // Existing local entries remain the suffix, so negative navigation
-        // offsets still name the same prompt after the load completes.
-        draft.history = mergeProjectHistory(lines, draft.history)
-      })
+      setStore(
+        produce((draft) => {
+          // Existing local entries remain the suffix, so negative navigation
+          // offsets still name the same prompt after the load completes.
+          draft.history = mergeProjectHistory(lines, draft.history)
+        }),
+      )
     }
 
-    onSettled(() => {
+    onMount(() => {
       const cancel = scheduleDeferredStartupTask(
         async () => {
           // A directory change may already have started the current load. A
@@ -127,17 +128,19 @@ export const { use: usePromptHistory, provider: PromptHistoryProvider } = create
           delayMs: HISTORY_LOAD_DELAY_MS,
         },
       )
-      return cancel
+      onCleanup(cancel)
     })
 
     createEffect(
-      () => sdk.directory,
-      (directory) => {
-        setStore(storePath("history", []))
-        setStore(storePath("index", 0))
-        void refreshProjectHistory(directory)
-      },
-      { defer: true },
+      on(
+        () => sdk.directory,
+        (directory) => {
+          setStore("history", [])
+          setStore("index", 0)
+          void refreshProjectHistory(directory)
+        },
+        { defer: true },
+      ),
     )
 
     const [store, setStore] = createStore({
@@ -150,22 +153,20 @@ export const { use: usePromptHistory, provider: PromptHistoryProvider } = create
         if (!store.history.length) return undefined
         // Clearing a recalled draft (Escape/Ctrl+C), deleting its text, or
         // mounting another session starts a fresh traversal at the newest row.
-        if (!input.length) {
-          setStore(storePath("index", 0))
-          flush()
-        }
+        if (!input.length) setStore("index", 0)
         // Index 0 is the live-draft position — history.at(0) would be the
         // *oldest* entry, so the guard must not compare the draft against it.
         if (!promptHistoryNavigationAllowed({ index: store.index, draft: input, history: store.history })) return
         let nextIndex = store.index
-        setStore((draft) => {
-          const next = draft.index + direction
-          if (Math.abs(next) > store.history.length) return
-          if (next > 0) return
-          draft.index = next
-          nextIndex = draft.index
-        })
-        flush()
+        setStore(
+          produce((draft) => {
+            const next = draft.index + direction
+            if (Math.abs(next) > store.history.length) return
+            if (next > 0) return
+            draft.index = next
+            nextIndex = draft.index
+          }),
+        )
         if (nextIndex === 0)
           return {
             input: "",
@@ -174,26 +175,25 @@ export const { use: usePromptHistory, provider: PromptHistoryProvider } = create
         const recalled = store.history.at(nextIndex)
         // The composer edits its own store. Never share the saved entry or its
         // attachment parts with that mutable draft.
-        return recalled ? structuredClone(snapshot(recalled)) : undefined
+        return recalled ? structuredClone(unwrap(recalled)) : undefined
       },
       append(item: PromptInfo) {
-        // A submission can contain a store-backed parts array inside a plain object.
-        const entry = structuredClone({ ...item, parts: snapshot(item.parts) })
+        const entry = structuredClone(unwrap(item))
         const directory = sdk.directory
         let trimmed = false
-        setStore((draft) => {
-          // Match the server's consecutive-entry deduplication while still
-          // posting each submission so a failed earlier save can be retried.
-          const last = draft.history.at(-1)
-          if (!last || entryKey(last) !== entryKey(entry)) draft.history.push(entry)
-          if (draft.history.length > MAX_HISTORY_ENTRIES) {
-            draft.history = draft.history.slice(-MAX_HISTORY_ENTRIES)
-            trimmed = true
-          }
-          draft.index = 0
-        })
-
-        flush()
+        setStore(
+          produce((draft) => {
+            // Match the server's consecutive-entry deduplication while still
+            // posting each submission so a failed earlier save can be retried.
+            const last = draft.history.at(-1)
+            if (!last || entryKey(last) !== entryKey(entry)) draft.history.push(entry)
+            if (draft.history.length > MAX_HISTORY_ENTRIES) {
+              draft.history = draft.history.slice(-MAX_HISTORY_ENTRIES)
+              trimmed = true
+            }
+            draft.index = 0
+          }),
+        )
 
         if (trimmed) {
           writeWarningShown = false

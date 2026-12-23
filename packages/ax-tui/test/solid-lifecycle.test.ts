@@ -10,10 +10,8 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 const solidEntry = path.join(root, "solid/source/index.ts")
 const supportsFfi = spawnSync(process.execPath, ["--experimental-ffi", "-e", "require('node:ffi')"]).status === 0
 
-test.skipIf(!supportsFfi)(
-  "Solid shortcut help reacts to metadata and stops updates on external destruction",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("Solid shortcut help reacts to metadata and stops updates on external destruction", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
 import { createSignal, Show } from "solid-js"
 import { testRender, KeymapHelp } from "@defai-digital/ax-tui/solid"
@@ -63,14 +61,10 @@ try {
 } finally { setup.renderer.destroy() }
 assert.equal(Renderable.renderablesByNumber.size, 0)
 `)
-  },
-  30_000,
-)
+}, 30_000)
 
-test.skipIf(!supportsFfi)(
-  "Solid virtual lists update reactively and keymaps clean up only their owner",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("Solid virtual lists update reactively and keymaps clean up only their owner", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
 import { createSignal, Show } from "solid-js"
 import { testRender, VirtualList, useKeymap } from "@defai-digital/ax-tui/solid"
@@ -120,14 +114,10 @@ try {
 } finally { setup.renderer.destroy() }
 assert.equal(Renderable.renderablesByNumber.size, 0)
 `)
-  },
-  30_000,
-)
+}, 30_000)
 
-test.skipIf(!supportsFfi)(
-  "Solid feature owners release destroyed targets and stop updating destroyed lists",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("Solid feature owners release destroyed targets and stop updating destroyed lists", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
 import { createSignal } from "solid-js"
 import { testRender, VirtualList, useKeymap, useRenderer } from "@defai-digital/ax-tui/solid"
@@ -160,9 +150,7 @@ try {
   unregister()
 } finally { setup.renderer.destroy() }
 `)
-  },
-  30_000,
-)
+}, 30_000)
 
 test.skipIf(!supportsFfi)("hidden parents release removed children when their rows churn", async () => {
   await runSolidScenario(`
@@ -298,12 +286,10 @@ async function runSolidScenario(source: string): Promise<void> {
   }
 }
 
-test.skipIf(!supportsFfi)(
-  "Solid overlay cleanup closes only the current owner's handles",
-  async () => {
-    await runSolidScenario(`
+test.skipIf(!supportsFfi)("Solid overlay cleanup closes only the current owner's handles", async () => {
+  await runSolidScenario(`
 import assert from "node:assert/strict"
-import { createSignal, onSettled, Show } from "solid-js"
+import { createSignal, onMount, Show } from "solid-js"
 import { testRender, useOverlay, useRenderer } from "@defai-digital/ax-tui/solid"
 import { InputRenderable } from "@defai-digital/ax-tui"
 let toggle
@@ -315,7 +301,7 @@ function Child() {
   const renderer = useRenderer()
   const overlays = useOverlay()
   childOwner = overlays
-  onSettled(() => {
+  onMount(() => {
     childContent = new InputRenderable(renderer, { id: "child-overlay" })
     childHandle = overlays.show(childContent, { nonCapturing: true })
   })
@@ -326,7 +312,7 @@ const setup = await testRender(() => {
   const overlays = useOverlay()
   const [visible, setVisible] = createSignal(true)
   toggle = setVisible
-  onSettled(() => {
+  onMount(() => {
     siblingContent = new InputRenderable(renderer, { id: "sibling-overlay" })
     overlays.show(siblingContent, { nonCapturing: true })
   })
@@ -345,9 +331,7 @@ try {
 } finally { setup.renderer.destroy() }
 assert.equal(siblingContent.isDestroyed, true)
 `)
-  },
-  30_000,
-)
+}, 30_000)
 
 test.skipIf(!supportsFfi)(
   "keyed inline text moves preserve one copy and the requested sibling order",

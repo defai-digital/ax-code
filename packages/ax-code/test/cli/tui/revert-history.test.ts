@@ -1,6 +1,7 @@
-import { flush } from "solid-js"
+import { english } from "../../../src/cli/tui/i18n"
 import { describe, expect, test } from "vitest"
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { transformSync } from "esbuild"
 import {
   loadRevertHistory,
@@ -185,23 +186,26 @@ describe("recover undo history", () => {
     const body = transformSync(source.slice(start, end), { loader: "ts" }).code
     let handler!: (event: any) => void
     const events: string[] = []
-    new Function("useKeyboard", "store", "isCurrent", "submit", body)(
+    new Function("useKeyboard", "store", "props", "runDialogConfirmAction", "dialog", "setStore", "t", body)(
       (fn: typeof handler) => {
         handler = fn
       },
       { active: "confirm" },
-      () => true,
-      (choice: string) => events.push(choice),
+      { title: "Restore all", onConfirm: () => events.push("confirm") },
+      (fn: () => void) => fn(),
+      { clear: () => events.push("clear") },
+      () => {},
+      english,
     )
     handler({
       name: "return",
       preventDefault: () => events.push("prevent"),
       stopPropagation: () => events.push("stop"),
     })
-    expect(events).toEqual(["prevent", "stop", "confirm"])
+    expect(events).toEqual(["prevent", "stop", "confirm", "clear"])
   })
   test("actual Solid effects automatically start recovery when the session first appears", async () => {
-    const solid = (await import("ax-tui/solid/runtime")) as typeof import("solid-js")
+    const solid: typeof import("solid-js") = createRequire(import.meta.url)("solid-js/dist/solid.cjs")
     const source = readFileSync(new URL("../../../src/cli/tui/routes/session/index.tsx", import.meta.url), "utf8")
     const start = source.indexOf("  const [historyLoading,")
     const end = source.indexOf("  onCleanup(() => historyFlight?.controller.abort())", start)
@@ -231,7 +235,6 @@ describe("recover undo history", () => {
           set: (fn: (store: typeof state) => void) => {
             fn(state)
             setMessages(state.message.session)
-            flush()
           },
           session: { adoptHistoryCursor: (id: string, cursor?: string) => adopted.push({ id, cursor }) },
         },
@@ -259,7 +262,6 @@ describe("recover undo history", () => {
     try {
       expect(calls).toBe(0)
       setBoundary(history[48].info.id)
-      flush()
       expect(calls).toBe(1)
       expect(loader.historyLoading()).toBe(true)
       expect(await loader.flight()).toBe(true)

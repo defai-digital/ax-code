@@ -49,22 +49,21 @@ export function useProjectAutoAccept(sessionID: () => string | undefined) {
   onCleanup(() => {
     disposed = true
   })
-  createEffect(
-    () => ({ directory: sdk.directory, connected: sdk.sseConnected }),
-    ({ directory, connected }) => {
-      const current = ++generation
-      setStatus(undefined)
-      if (!connected) return
-      void requestAutoAccept({ ...sdk, directory })
-        .then((next) => {
-          if (!disposed && current === generation) setStatus(next)
-        })
-        .catch(() => {
-          // An unavailable backend never leaves a stale enabled indicator.
-          if (!disposed && current === generation) setStatus(undefined)
-        })
-    },
-  )
+  createEffect(() => {
+    const directory = sdk.directory
+    const connected = sdk.sseConnected
+    const current = ++generation
+    setStatus(undefined)
+    if (!connected) return
+    void requestAutoAccept({ ...sdk, directory })
+      .then((next) => {
+        if (!disposed && current === generation) setStatus(next)
+      })
+      .catch(() => {
+        // An unavailable backend never leaves a stale enabled indicator.
+        if (!disposed && current === generation) setStatus(undefined)
+      })
+  })
   onCleanup(
     sdk.event.on("permission.auto_accept.changed", ({ properties }) => {
       if (properties.directory !== (status()?.directory ?? sdk.directory)) return

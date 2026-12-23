@@ -102,15 +102,9 @@ function getComponentCatalogue() {
 }
 
 // solid/source/src/elements/hooks.ts
-import {
-  engine,
-  Timeline
-} from "@defai-digital/ax-tui";
-import { createContext, createSignal, onCleanup, onSettled, useContext } from "solid-js";
-import {
-  getOverlayManager,
-  RenderableEvents
-} from "@defai-digital/ax-tui";
+import { engine, Timeline } from "@defai-digital/ax-tui";
+import { createContext, createSignal, onCleanup, onMount, useContext } from "solid-js";
+import { getOverlayManager, RenderableEvents } from "@defai-digital/ax-tui";
 import { getKeymap } from "@defai-digital/ax-tui";
 var RendererContext = createContext();
 var useRenderer = () => {
@@ -185,9 +179,11 @@ var useOverlay = () => {
 };
 var onResize = (callback) => {
   const renderer = useRenderer();
-  onSettled(() => {
+  onMount(() => {
     renderer.on("resize", callback);
-    return () => renderer.off("resize", callback);
+  });
+  onCleanup(() => {
+    renderer.off("resize", callback);
   });
 };
 var useTerminalDimensions = () => {
@@ -202,76 +198,74 @@ var useTerminalDimensions = () => {
 var useKeyboard = (callback, options) => {
   const renderer = useRenderer();
   const keyHandler = renderer.keyInput;
-  onSettled(() => {
+  onMount(() => {
     keyHandler.on("keypress", callback);
     if (options?.release) {
       keyHandler.on("keyrelease", callback);
     }
-    return () => {
-      keyHandler.off("keypress", callback);
-      if (options?.release) {
-        keyHandler.off("keyrelease", callback);
-      }
-    };
+  });
+  onCleanup(() => {
+    keyHandler.off("keypress", callback);
+    if (options?.release) {
+      keyHandler.off("keyrelease", callback);
+    }
   });
 };
 var usePaste = (callback) => {
   const renderer = useRenderer();
   const keyHandler = renderer.keyInput;
-  onSettled(() => {
+  onMount(() => {
     keyHandler.on("paste", callback);
-    return () => keyHandler.off("paste", callback);
+  });
+  onCleanup(() => {
+    keyHandler.off("paste", callback);
   });
 };
 var useKeyHandler = useKeyboard;
 var onFocus = (callback) => {
   const renderer = useRenderer();
-  onSettled(() => {
+  onMount(() => {
     renderer.on("focus", callback);
-    return () => renderer.off("focus", callback);
+  });
+  onCleanup(() => {
+    renderer.off("focus", callback);
   });
 };
 var onBlur = (callback) => {
   const renderer = useRenderer();
-  onSettled(() => {
+  onMount(() => {
     renderer.on("blur", callback);
-    return () => renderer.off("blur", callback);
+  });
+  onCleanup(() => {
+    renderer.off("blur", callback);
   });
 };
 var useSelectionHandler = (callback) => {
   const renderer = useRenderer();
-  onSettled(() => {
+  onMount(() => {
     renderer.on("selection", callback);
-    return () => renderer.off("selection", callback);
+  });
+  onCleanup(() => {
+    renderer.off("selection", callback);
   });
 };
 var useTimeline = (options = {}) => {
   const timeline = new Timeline(options);
-  onSettled(() => {
+  onMount(() => {
     if (options.autoplay !== false) {
       timeline.play();
     }
     engine.register(timeline);
-    return () => {
-      timeline.pause();
-      engine.unregister(timeline);
-    };
+  });
+  onCleanup(() => {
+    timeline.pause();
+    engine.unregister(timeline);
   });
   return timeline;
 };
 
 // solid/source/src/elements/extras.ts
-import {
-  createEffect,
-  createMemo as createMemo2,
-  createRenderEffect as createRenderEffect2,
-  createRoot as createRoot2,
-  getOwner as getOwner2,
-  omit,
-  onCleanup as onCleanup2,
-  runWithOwner,
-  untrack as untrack2
-} from "solid-js";
+import { createEffect, createMemo as createMemo2, createRoot as createRoot2, getOwner, onCleanup as onCleanup2, runWithOwner, splitProps, untrack as untrack2 } from "solid-js";
 
 // solid/source/src/reconciler.ts
 import {
@@ -281,7 +275,6 @@ import {
   InputRenderableEvents,
   isTextNodeRenderable,
   Renderable,
-  RootRenderable,
   RootTextNodeRenderable,
   ScrollBoxRenderable as ScrollBoxRenderable2,
   SelectRenderable,
@@ -295,27 +288,10 @@ import { decodeHTML } from "entities";
 import { useContext as useContext2 } from "solid-js";
 
 // solid/source/src/renderer/universal.ts
-import {
-  createRoot,
-  createRenderEffect,
-  createMemo,
-  createComponent,
-  flatten,
-  flush,
-  getOwner,
-  untrack,
-  merge
-} from "solid-js";
-import { runRefCallback } from "@solidjs/signals";
-var INNER_OWNED = {};
-var effect = (compute, apply, options) => createRenderEffect(compute, apply, {
-  sync: true,
-  ...options,
-  transparent: !options?.scope
-});
-var memo = (fn) => getOwner() ? createMemo(() => fn(), { sync: true }) : fn;
+import { createRoot, createRenderEffect, createMemo, createComponent, untrack, mergeProps } from "solid-js";
+var memo = (fn) => createMemo(() => fn());
 function createRenderer({
-  createElement: createElementNode,
+  createElement: createElement2,
   createTextNode: createTextNode2,
   createSlotNode: createSlotNode2,
   isTextNode,
@@ -327,66 +303,12 @@ function createRenderer({
   getFirstChild,
   getNextSibling
 }) {
-  function createElement2(tag, staticProps) {
-    const element = createElementNode(tag);
-    for (const [name, value] of Object.entries(staticProps ?? {})) setProperty(element, name, value);
-    return element;
+  function insert2(parent, accessor, marker = void 0, initial = void 0) {
+    if (marker !== void 0 && !initial) initial = [];
+    if (typeof accessor !== "function") return insertExpression(parent, accessor, initial, marker);
+    createRenderEffect((current) => insertExpression(parent, accessor(), current, marker), initial);
   }
-  function insert2(parent, accessor, marker = void 0, initial = void 0, options) {
-    const multi = marker !== void 0;
-    if (multi && !initial) initial = [];
-    if (typeof accessor !== "function") {
-      accessor = normalize(accessor, multi, true);
-      if (typeof accessor !== "function") return insertExpression(parent, accessor, initial, marker);
-    }
-    if (multi && initial.length === 0) {
-      const sentinel = createSlotNode2();
-      insertNode2(parent, sentinel, marker);
-      initial = [sentinel];
-    }
-    let current = initial;
-    let ran = false;
-    const { onUpdate, ...effectOptions } = options ?? {};
-    effect(
-      () => {
-        const value = normalize(accessor(), multi, true);
-        const again = ran;
-        ran = true;
-        if (typeof value !== "function") return value;
-        effect(
-          () => normalize(value, multi),
-          (inner) => {
-            current = insertExpression(parent, inner, current, marker);
-            onUpdate?.(current);
-          },
-          again && !options?.schedule ? { ...effectOptions, schedule: true } : effectOptions
-        );
-        return INNER_OWNED;
-      },
-      (value) => {
-        if (value === INNER_OWNED) return;
-        current = insertExpression(parent, value, current, marker);
-        onUpdate?.(current);
-      },
-      effectOptions
-    );
-  }
-  function normalize(value, multi, doNotUnwrap) {
-    value = flatten(value, { skipNonRendered: true, doNotUnwrap });
-    if (doNotUnwrap && typeof value === "function") return value;
-    if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
-    else if (multi && !value.length) value = [createSlotNode2()];
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        const item = value[i];
-        if (typeof item === "string" || typeof item === "number") {
-          value[i] = item === "" ? createSlotNode2() : createTextNode2(String(item));
-        }
-      }
-    }
-    return value;
-  }
-  function insertExpression(parent, value, current, marker = void 0) {
+  function insertExpression(parent, value, current, marker = void 0, unwrapArray = void 0) {
     while (typeof current === "function") current = current();
     if (value === current) return current;
     const t = typeof value, multi = marker !== void 0;
@@ -408,8 +330,19 @@ function createRenderer({
       }
     } else if (value == null || t === "boolean") {
       current = cleanChildren(parent, current, marker);
+    } else if (t === "function") {
+      createRenderEffect(() => {
+        let v = value();
+        while (typeof v === "function") v = v();
+        current = insertExpression(parent, v, current, marker);
+      });
+      return () => current;
     } else if (Array.isArray(value)) {
-      const array = value;
+      const array = [];
+      if (normalizeIncomingArray(array, value, unwrapArray)) {
+        createRenderEffect(() => current = insertExpression(parent, array, current, marker, true));
+        return () => current;
+      }
       if (array.length === 0) {
         const replacement = cleanChildren(parent, current, marker);
         if (multi) return current = replacement;
@@ -435,6 +368,27 @@ function createRenderer({
       current = value;
     }
     return current;
+  }
+  function normalizeIncomingArray(normalized, array, unwrap = void 0) {
+    let dynamic = false;
+    for (let i = 0, len = array.length; i < len; i++) {
+      let item = array[i], t;
+      if (item == null || item === true || item === false) continue;
+      else if (Array.isArray(item)) {
+        dynamic = normalizeIncomingArray(normalized, item) || dynamic;
+      } else if ((t = typeof item) === "string" || t === "number") {
+        normalized.push(createTextNode2(item));
+      } else if (t === "function") {
+        if (unwrap) {
+          while (typeof item === "function") item = item();
+          dynamic = normalizeIncomingArray(normalized, Array.isArray(item) ? item : [item]) || dynamic;
+        } else {
+          normalized.push(item);
+          dynamic = true;
+        }
+      } else normalized.push(item);
+    }
+    return dynamic;
   }
   function reconcileArrays(parentNode, a, b) {
     let bLength = b.length, aEnd = a.length, bEnd = bLength, aStart = 0, bStart = 0, after = getNextSibling(a[aEnd - 1]), map = null;
@@ -512,16 +466,29 @@ function createRenderer({
     insertNode2(parent, newNode, oldNode);
     removeNode(parent, oldNode);
   }
-  function applyRef2(ref3, element) {
-    if (Array.isArray(ref3)) {
-      for (const entry of ref3) applyRef2(entry, element);
-      return;
+  function spreadExpression(node, props, prevProps = {}, skipChildren = false) {
+    props || (props = {});
+    if (!skipChildren) {
+      createRenderEffect(() => prevProps.children = insertExpression(node, props.children, prevProps.children));
     }
-    if (typeof ref3 === "function") ref3(element);
-  }
-  function ref2(read, element) {
-    const resolved = untrack(read);
-    runRefCallback(() => applyRef2(resolved, element));
+    createRenderEffect(() => props.ref && props.ref(node));
+    createRenderEffect(() => {
+      for (const prop in props) {
+        if (prop === "children" || prop === "ref") continue;
+        const value = props[prop];
+        if (value === prevProps[prop]) continue;
+        setProperty(node, prop, value, prevProps[prop]);
+        prevProps[prop] = value;
+      }
+      for (const prop in prevProps) {
+        if (prop === "children" || prop === "ref") continue;
+        if (!(prop in props)) {
+          setProperty(node, prop, void 0, prevProps[prop]);
+          delete prevProps[prop];
+        }
+      }
+    });
+    return prevProps;
   }
   return {
     render(code, element) {
@@ -529,10 +496,8 @@ function createRenderer({
       try {
         createRoot((dispose) => {
           disposer = dispose;
-          const tree = code();
-          insert2(element, () => tree, void 0, void 0, { schedule: true });
+          insert2(element, code());
         });
-        flush();
       } catch (error) {
         try {
           disposer?.();
@@ -543,62 +508,12 @@ function createRenderer({
       return disposer;
     },
     insert: insert2,
-    spread(node, accessor, skipChildren, options) {
-      const resolveSource = (source) => typeof source === "function" ? source() : source;
-      const resolve = () => {
-        const value = resolveSource(accessor);
-        return Array.isArray(value) ? merge(...value) : value;
-      };
-      if (!skipChildren) {
-        if (Array.isArray(accessor)) {
-          insert2(
-            node,
-            () => {
-              for (let index = accessor.length - 1; index >= 0; index--) {
-                const source = resolveSource(accessor[index]);
-                if (source != null && "children" in source) return source.children;
-              }
-            },
-            void 0,
-            void 0,
-            options
-          );
-        } else {
-          insert2(node, () => resolve()?.children, void 0, void 0, options);
-        }
-      }
-      effect(
-        () => resolve()?.ref,
-        (currentRef) => ref2(() => currentRef, node),
-        options
-      );
-      const prevProps = {};
-      effect(
-        () => {
-          const props = resolve() ?? {};
-          const next = {};
-          for (const prop in props) {
-            if (prop === "children" || prop === "ref") continue;
-            const value = props[prop];
-            next[prop] = prop === "style" && value != null && typeof value === "object" ? { ...value } : value;
-          }
-          return next;
-        },
-        (props) => {
-          for (const prop in prevProps) {
-            if (prop in props) continue;
-            setProperty(node, prop, void 0, prevProps[prop]);
-            delete prevProps[prop];
-          }
-          for (const prop in props) {
-            const value = props[prop];
-            if (value === prevProps[prop]) continue;
-            setProperty(node, prop, value, prevProps[prop]);
-            prevProps[prop] = value;
-          }
-        },
-        options
-      );
+    spread(node, accessor, skipChildren) {
+      if (typeof accessor === "function") {
+        createRenderEffect(
+          (current) => spreadExpression(node, accessor(), current, skipChildren)
+        );
+      } else spreadExpression(node, accessor, void 0, skipChildren);
     },
     createElement: createElement2,
     createTextNode: createTextNode2,
@@ -607,12 +522,10 @@ function createRenderer({
       setProperty(node, name, value, prev);
       return value;
     },
-    mergeProps: merge,
-    effect,
+    mergeProps,
+    effect: createRenderEffect,
     memo,
     createComponent,
-    applyRef: applyRef2,
-    ref: ref2,
     use(fn, element, arg) {
       return untrack(() => fn(element, arg));
     }
@@ -620,10 +533,10 @@ function createRenderer({
 }
 
 // solid/source/src/renderer/index.ts
-import { merge as merge2 } from "solid-js";
+import { mergeProps as mergeProps2 } from "solid-js";
 function createRenderer2(options) {
   const renderer = createRenderer(options);
-  renderer.mergeProps = merge2;
+  renderer.mergeProps = mergeProps2;
   return renderer;
 }
 
@@ -776,7 +689,7 @@ var layoutStyleIntrinsicDefaults = {
 var layoutStyleCapturedDefaults = /* @__PURE__ */ new WeakMap();
 var {
   render: _render,
-  effect: effect2,
+  effect,
   memo: memo2,
   createComponent: createComponent2,
   createElement,
@@ -785,9 +698,7 @@ var {
   insert,
   spread,
   setProp,
-  mergeProps,
-  applyRef,
-  ref,
+  mergeProps: mergeProps3,
   use
 } = createRenderer2({
   createElement(tagName) {
@@ -842,20 +753,11 @@ var {
       return;
     }
     switch (name) {
-      case "id": {
-        if (typeof value !== "string" || value === node.id) break;
-        const parent = node.parent;
-        if (parent) {
-          if (!(node instanceof Renderable) || parent.getRenderable(node.id) !== node || parent.getRenderable(value))
-            break;
-          let ancestor = parent;
-          while (ancestor.parent) ancestor = ancestor.parent;
-          if (ancestor instanceof RootRenderable) break;
-        }
+      case "id":
+        if (node.parent) break;
         log("Id mapped", node.id, "=", value);
-        node.id = value;
+        node[name] = value;
         break;
-      }
       case "focused":
         if (!(node instanceof Renderable)) return;
         if (value) {
@@ -1005,57 +907,37 @@ var {
 // solid/source/src/elements/extras.ts
 function Portal(props) {
   const renderer = useRenderer();
-  const marker = createSlotNode(), mount = () => props.mount || renderer.root, owner = getOwner2();
-  createRenderEffect2(mount, (el) => {
-    const container = runWithOwner(owner, () => createElement("box")), renderRoot = container;
-    Object.defineProperty(container, "_$host", {
-      get() {
-        return marker.parent;
-      },
-      configurable: true
-    });
-    let disposeContent;
-    const content = runWithOwner(
-      owner,
-      () => createRoot2((dispose) => {
-        disposeContent = dispose;
-        return createMemo2(() => props.children);
-      })
-    );
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      if (container.parent === el) el.remove(container.id);
-      try {
-        container.destroyRecursively();
-      } finally {
-        disposeContent?.();
-      }
-    };
-    runWithOwner(owner, () => onCleanup2(cleanup));
-    try {
-      createEffect(
-        () => {
-          try {
-            return content();
-          } catch (error) {
-            cleanup();
-            throw error;
-          }
+  const marker = createSlotNode(), mount = () => props.mount || renderer.root, owner = getOwner();
+  createEffect(
+    () => {
+      const el = mount();
+      const container = createElement("box"), renderRoot = container;
+      Object.defineProperty(container, "_$host", {
+        get() {
+          return marker.parent;
         },
-        () => {
-        }
+        configurable: true
+      });
+      let disposeContent;
+      onCleanup2(() => {
+        el.remove(container.id);
+        container.destroyRecursively();
+        disposeContent?.();
+      });
+      const content = runWithOwner(
+        owner,
+        () => createRoot2((dispose) => {
+          disposeContent = dispose;
+          return createMemo2(() => props.children);
+        })
       );
       insert(renderRoot, content);
       el.add(container);
       props.ref && props.ref(container);
-    } catch (error) {
-      cleanup();
-      throw error;
-    }
-    return cleanup;
-  });
+    },
+    void 0,
+    { render: true }
+  );
   return marker;
 }
 function createDynamic(component, props) {
@@ -1075,7 +957,7 @@ function createDynamic(component, props) {
   });
 }
 function Dynamic(props) {
-  const others = omit(props, "component");
+  const [, others] = splitProps(props, ["component"]);
   return createDynamic(() => props.component, others);
 }
 
@@ -1407,15 +1289,15 @@ var SlotRenderable = class extends SlotBaseRenderable {
 
 // solid/source/src/elements/virtual-list.ts
 import { RenderableEvents as RenderableEvents2, VirtualListRenderable } from "@defai-digital/ax-tui";
-import { createRoot as createRoot3, omit as omit2, onCleanup as onCleanup3 } from "solid-js";
+import { createRoot as createRoot3, onCleanup as onCleanup3, splitProps as splitProps2 } from "solid-js";
 function VirtualList(props) {
-  const reactive = omit2(props, "getKey", "renderItem", "estimateHeight", "overscan", "ref");
+  const [fixed, reactive] = splitProps2(props, ["getKey", "renderItem", "estimateHeight", "overscan", "ref"]);
   const list = new VirtualListRenderable(useRenderer(), {
     ...reactive,
-    getKey: props.getKey,
-    renderItem: props.renderItem,
-    estimateHeight: props.estimateHeight,
-    overscan: props.overscan
+    getKey: fixed.getKey,
+    renderItem: fixed.renderItem,
+    estimateHeight: fixed.estimateHeight,
+    overscan: fixed.overscan
   });
   const stopUpdates = createRoot3((dispose) => {
     spread(list, reactive);
@@ -1427,15 +1309,15 @@ function VirtualList(props) {
     list.off(RenderableEvents2.DESTROYED, stopUpdates);
     list.destroyRecursively();
   });
-  props.ref?.(list);
+  fixed.ref?.(list);
   return list;
 }
 
 // solid/source/src/elements/keymap-help.ts
 import { KeymapHelpRenderable, RenderableEvents as RenderableEvents3 } from "@defai-digital/ax-tui";
-import { createRoot as createRoot4, omit as omit3, onCleanup as onCleanup4 } from "solid-js";
+import { createRoot as createRoot4, onCleanup as onCleanup4, splitProps as splitProps3 } from "solid-js";
 function KeymapHelp(props) {
-  const reactive = omit3(props, "ref");
+  const [fixed, reactive] = splitProps3(props, ["ref"]);
   const help = new KeymapHelpRenderable(useRenderer(), { ...reactive });
   const stopUpdates = createRoot4((dispose) => {
     spread(help, reactive);
@@ -1447,7 +1329,7 @@ function KeymapHelp(props) {
     help.off(RenderableEvents3.DESTROYED, stopUpdates);
     help.destroyRecursively();
   });
-  props.ref?.(help);
+  fixed.ref?.(help);
   return help;
 }
 
@@ -1543,7 +1425,7 @@ function useCommandPalette() {
 import {
   BoxRenderable as BoxRenderable2,
   Renderable as Renderable2,
-  RootRenderable as RootRenderable2
+  RootRenderable
 } from "@defai-digital/ax-tui";
 import { createSignal as createSignal2 } from "solid-js";
 var solidScrollbackRootCounter = 0;
@@ -1608,7 +1490,7 @@ function clearLifecyclePasses(renderContext) {
   }
 }
 function measureSnapshotHeight(renderContext, root) {
-  const measureRoot = new RootRenderable2(renderContext);
+  const measureRoot = new RootRenderable(renderContext);
   try {
     measureRoot.add(root);
     runLifecyclePasses(renderContext);
@@ -1670,7 +1552,7 @@ function createScrollbackWriter(node, options = {}) {
     };
     try {
       dispose = _render(
-        () => createComponent2(RendererContext, {
+        () => createComponent2(RendererContext.Provider, {
           get value() {
             return snapshotRenderer.renderer;
           },
@@ -1704,16 +1586,18 @@ function writeSolidToScrollback(renderer, node, options = {}) {
 }
 
 // solid/source/src/time-to-first-draw.tsx
-import { createElement as _$createElement } from "@defai-digital/ax-tui/solid";
 import { spread as _$spread } from "@defai-digital/ax-tui/solid";
+import { createElement as _$createElement } from "@defai-digital/ax-tui/solid";
 import { TimeToFirstDrawRenderable } from "@defai-digital/ax-tui";
 extend({
   time_to_first_draw: TimeToFirstDrawRenderable
 });
 var TimeToFirstDraw = (props) => {
-  var _el$ = _$createElement("time_to_first_draw");
-  _$spread(_el$, props, false);
-  return _el$;
+  return (() => {
+    var _el$ = _$createElement("time_to_first_draw");
+    _$spread(_el$, props, false);
+    return _el$;
+  })();
 };
 
 // solid/source/src/plugins/slot.tsx
@@ -1721,7 +1605,7 @@ import { memo as _$memo } from "@defai-digital/ax-tui/solid";
 import { createComponent as _$createComponent } from "@defai-digital/ax-tui/solid";
 import { mergeProps as _$mergeProps } from "@defai-digital/ax-tui/solid";
 import { createSlotRegistry } from "@defai-digital/ax-tui";
-import { children, createEffect as createEffect2, createMemo as createMemo3, createSignal as createSignal3, Errored, For, omit as omit4, onCleanup as onCleanup6 } from "solid-js";
+import { children, createEffect as createEffect2, createMemo as createMemo3, createSignal as createSignal3, ErrorBoundary, For, on, onCleanup as onCleanup6, splitProps as splitProps4 } from "solid-js";
 var EMPTY_ENTRY_IDS = [];
 function createSolidSlotRegistry(renderer, context, options = {}) {
   return createSlotRegistry(renderer, "solid:slot-registry", context, options);
@@ -1737,15 +1621,14 @@ function createSlot(registry, options = {}) {
   };
 }
 function Slot(props) {
-  const local = props;
-  const slotProps = omit4(local, "registry", "name", "mode", "children", "pluginFailurePlaceholder");
+  const [local, slotProps] = splitProps4(props, ["registry", "name", "mode", "children", "pluginFailurePlaceholder"]);
   const registry = () => local.registry;
   const pluginFailurePlaceholder = () => local.pluginFailurePlaceholder;
   const [version, setVersion] = createSignal3(0);
   let queued = false;
   let missed = false;
   let disposed = false;
-  createEffect2(registry, (reg) => {
+  createEffect2(on(registry, (reg) => {
     const unsubscribe = reg.subscribe(() => {
       if (queued) {
         missed = true;
@@ -1762,9 +1645,9 @@ function Slot(props) {
         }
       });
     });
+    onCleanup6(() => unsubscribe());
     setVersion((current) => current + 1);
-    return unsubscribe;
-  });
+  }));
   onCleanup6(() => {
     disposed = true;
   });
@@ -1826,14 +1709,14 @@ function Slot(props) {
       });
       return renderPluginFailurePlaceholder(failure, fallbackOnError);
     }
-    return _$createComponent(Errored, {
+    return _$createComponent(ErrorBoundary, {
       fallback: (error) => {
         const failure = registry().reportPluginError({
           pluginId: entry.id,
           slot: slotName(),
           phase: "render",
           source: "solid",
-          error: error()
+          error
         });
         return renderPluginFailurePlaceholder(failure, fallbackOnError);
       },
@@ -1940,15 +1823,14 @@ var mountSolidRoot = (renderer, node) => {
     originalDestroy();
   };
   const before = new Set(Renderable3.renderablesByNumber.keys());
-  let content;
   try {
     dispose = _render(
-      () => createComponent2(RendererContext, {
+      () => createComponent2(RendererContext.Provider, {
         get value() {
           return renderer;
         },
         get children() {
-          return content ??= createComponent2(node, {});
+          return createComponent2(node, {});
         }
       }),
       renderer.root
@@ -2019,7 +1901,6 @@ export {
   UnderlineSpanRenderable,
   VirtualList,
   _render,
-  applyRef,
   baseComponents,
   componentCatalogue,
   createComponent2 as createComponent,
@@ -2030,17 +1911,16 @@ export {
   createSlotNode,
   createSolidSlotRegistry,
   createTextNode,
-  effect2 as effect,
+  effect,
   extend,
   getComponentCatalogue,
   insert,
   insertNode,
   memo2 as memo,
-  mergeProps,
+  mergeProps3 as mergeProps,
   onBlur,
   onFocus,
   onResize,
-  ref,
   render,
   setProp,
   spread,

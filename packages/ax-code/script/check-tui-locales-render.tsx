@@ -58,12 +58,9 @@ function Controls() {
       onSelect: () => backgroundCommands++,
     },
   ])
-  createEffect(
-    () => kv.ready,
-    (value) => {
-      ready = value
-    },
-  )
+  createEffect(() => {
+    ready = kv.ready
+  })
   return null
 }
 function StatusProbe() {

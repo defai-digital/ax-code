@@ -1,5 +1,5 @@
 export interface RendererOptions<NodeType> {
-  createElement(tag: string, staticProps?: Record<string, unknown>): NodeType
+  createElement(tag: string): NodeType
   createTextNode(value: string): NodeType
   createSlotNode(): NodeType
   replaceText(textNode: NodeType, value: string): void
@@ -14,62 +14,25 @@ export interface RendererOptions<NodeType> {
 
 export interface Renderer<NodeType> {
   render(code: () => unknown, node: NodeType): () => void
-  effect: typeof createRenderEffect
+  effect<T>(fn: (prev?: T) => T, init?: T): void
   memo<T>(fn: () => T, equal: boolean): () => T
   createComponent: typeof createComponent
-  createElement(tag: string, staticProps?: Record<string, unknown>): NodeType
+  createElement(tag: string): NodeType
   createTextNode(value: string): NodeType
   insertNode(parent: NodeType, node: NodeType, anchor?: NodeType): void
-  insert<T>(
-    parent: any,
-    accessor: (() => T) | T,
-    marker?: any | null,
-    initial?: any,
-    options?: RendererEffectOptions,
-  ): NodeType
-  spread<T>(node: any, accessor: (() => T) | T, skipChildren?: boolean, options?: RendererEffectOptions): void
+  insert<T>(parent: any, accessor: (() => T) | T, marker?: any | null, initial?: any): NodeType
+  spread<T>(node: any, accessor: (() => T) | T, skipChildren?: boolean): void
   setProp<T>(node: NodeType, name: string, value: T, prev?: T): T
   mergeProps(...sources: unknown[]): unknown
-  applyRef(ref: Ref<NodeType>, element: NodeType): void
-  ref(fn: () => Ref<NodeType>, element: NodeType): void
   use<A, T>(fn: (element: NodeType, arg: A) => T, element: NodeType, arg: A): T
 }
 
-import {
-  createRoot,
-  createRenderEffect,
-  createMemo,
-  createComponent,
-  flatten,
-  flush,
-  getOwner,
-  untrack,
-  merge,
-  type EffectOptions,
-  type Ref,
-} from "solid-js"
-import { runRefCallback } from "@solidjs/signals"
+import { createRoot, createRenderEffect, createMemo, createComponent, untrack, mergeProps } from "solid-js"
 
-export interface RendererEffectOptions {
-  name?: string
-}
-
-type InternalRendererEffectOptions = EffectOptions & {
-  scope?: boolean
-  onUpdate?: (value: any) => void
-}
-
-const INNER_OWNED = {}
-const effect: typeof createRenderEffect = (compute, apply, options) =>
-  createRenderEffect(compute, apply, {
-    sync: true,
-    ...options,
-    transparent: !(options as InternalRendererEffectOptions | undefined)?.scope,
-  })
-const memo = <T>(fn: () => T) => (getOwner() ? createMemo(() => fn(), { sync: true }) : fn)
+const memo = <T>(fn: () => T) => createMemo(() => fn())
 
 export function createRenderer<NodeType>({
-  createElement: createElementNode,
+  createElement,
   createTextNode,
   createSlotNode,
   isTextNode,
@@ -81,72 +44,18 @@ export function createRenderer<NodeType>({
   getFirstChild,
   getNextSibling,
 }: RendererOptions<NodeType>): Renderer<NodeType> {
-  function createElement(tag: string, staticProps?: Record<string, unknown>): NodeType {
-    const element = createElementNode(tag)
-    for (const [name, value] of Object.entries(staticProps ?? {})) setProperty(element, name, value)
-    return element
+  function insert(parent: any, accessor: any, marker: any = undefined, initial: any = undefined): any {
+    if (marker !== undefined && !initial) initial = []
+    if (typeof accessor !== "function") return insertExpression(parent, accessor, initial, marker)
+    createRenderEffect((current) => insertExpression(parent, accessor(), current, marker), initial)
   }
-  function insert(
+  function insertExpression(
     parent: any,
-    accessor: any,
+    value: any,
+    current: any,
     marker: any = undefined,
-    initial: any = undefined,
-    options?: InternalRendererEffectOptions,
+    unwrapArray: any = undefined,
   ): any {
-    const multi = marker !== undefined
-    if (multi && !initial) initial = []
-    if (typeof accessor !== "function") {
-      accessor = normalize(accessor, multi, true)
-      if (typeof accessor !== "function") return insertExpression(parent, accessor, initial, marker)
-    }
-    if (multi && initial.length === 0) {
-      const sentinel = createSlotNode()
-      insertNode(parent, sentinel, marker)
-      initial = [sentinel]
-    }
-    let current = initial
-    let ran = false
-    const { onUpdate, ...effectOptions } = options ?? {}
-    effect(
-      () => {
-        const value = normalize(accessor(), multi, true)
-        const again = ran
-        ran = true
-        if (typeof value !== "function") return value
-        effect(
-          () => normalize(value, multi),
-          (inner) => {
-            current = insertExpression(parent, inner, current, marker)
-            onUpdate?.(current)
-          },
-          again && !options?.schedule ? { ...effectOptions, schedule: true } : effectOptions,
-        )
-        return INNER_OWNED
-      },
-      (value) => {
-        if (value === INNER_OWNED) return
-        current = insertExpression(parent, value, current, marker)
-        onUpdate?.(current)
-      },
-      effectOptions,
-    )
-  }
-  function normalize(value: any, multi: boolean, doNotUnwrap?: boolean): any {
-    value = flatten(value, { skipNonRendered: true, doNotUnwrap })
-    if (doNotUnwrap && typeof value === "function") return value
-    if (multi && !Array.isArray(value)) value = [value != null ? value : ""]
-    else if (multi && !value.length) value = [createSlotNode()]
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        const item = value[i]
-        if (typeof item === "string" || typeof item === "number") {
-          value[i] = item === "" ? createSlotNode() : createTextNode(String(item))
-        }
-      }
-    }
-    return value
-  }
-  function insertExpression(parent: any, value: any, current: any, marker: any = undefined): any {
     while (typeof current === "function") current = current()
     if (value === current) return current
     const t = typeof value,
@@ -169,8 +78,19 @@ export function createRenderer<NodeType>({
       }
     } else if (value == null || t === "boolean") {
       current = cleanChildren(parent, current, marker)
+    } else if (t === "function") {
+      createRenderEffect(() => {
+        let v = value()
+        while (typeof v === "function") v = v()
+        current = insertExpression(parent, v, current, marker)
+      })
+      return () => current
     } else if (Array.isArray(value)) {
-      const array = value
+      const array: any[] = []
+      if (normalizeIncomingArray(array, value, unwrapArray)) {
+        createRenderEffect(() => (current = insertExpression(parent, array, current, marker, true)))
+        return () => current
+      }
       if (array.length === 0) {
         const replacement = cleanChildren(parent, current, marker)
         if (multi) return (current = replacement)
@@ -196,6 +116,28 @@ export function createRenderer<NodeType>({
       current = value
     }
     return current
+  }
+  function normalizeIncomingArray(normalized: any, array: any, unwrap: any = undefined): any {
+    let dynamic = false
+    for (let i = 0, len = array.length; i < len; i++) {
+      let item = array[i],
+        t
+      if (item == null || item === true || item === false) continue
+      else if (Array.isArray(item)) {
+        dynamic = normalizeIncomingArray(normalized, item) || dynamic
+      } else if ((t = typeof item) === "string" || t === "number") {
+        normalized.push(createTextNode(item))
+      } else if (t === "function") {
+        if (unwrap) {
+          while (typeof item === "function") item = item()
+          dynamic = normalizeIncomingArray(normalized, Array.isArray(item) ? item : [item]) || dynamic
+        } else {
+          normalized.push(item)
+          dynamic = true
+        }
+      } else normalized.push(item)
+    }
+    return dynamic
   }
   function reconcileArrays(parentNode: any, a: any, b: any): any {
     let bLength = b.length,
@@ -281,16 +223,36 @@ export function createRenderer<NodeType>({
     insertNode(parent, newNode, oldNode)
     removeNode(parent, oldNode)
   }
-  function applyRef(ref: unknown, element: NodeType): void {
-    if (Array.isArray(ref)) {
-      for (const entry of ref) applyRef(entry, element)
-      return
+  function spreadExpression(
+    node: any,
+    props: any,
+    prevProps: Record<string, any> = {},
+    skipChildren: boolean = false,
+  ): any {
+    props || (props = {})
+    if (!skipChildren) {
+      createRenderEffect(() => (prevProps.children = insertExpression(node, props.children, prevProps.children)))
     }
-    if (typeof ref === "function") ref(element)
-  }
-  function ref(read: () => Ref<NodeType>, element: NodeType): void {
-    const resolved = untrack(read)
-    runRefCallback(() => applyRef(resolved, element))
+    createRenderEffect(() => props.ref && props.ref(node))
+    createRenderEffect(() => {
+      for (const prop in props) {
+        if (prop === "children" || prop === "ref") continue
+        const value = props[prop]
+        if (value === prevProps[prop]) continue
+        setProperty(node, prop, value, prevProps[prop])
+        prevProps[prop] = value
+      }
+      // Props that disappeared from the source must be unset, otherwise stale
+      // values stick on the node forever (Solid's DOM spread diffs both ways).
+      for (const prop in prevProps) {
+        if (prop === "children" || prop === "ref") continue
+        if (!(prop in props)) {
+          setProperty(node, prop, undefined, prevProps[prop])
+          delete prevProps[prop]
+        }
+      }
+    })
+    return prevProps
   }
   return {
     render(code, element) {
@@ -302,10 +264,8 @@ export function createRenderer<NodeType>({
       try {
         createRoot((dispose) => {
           disposer = dispose
-          const tree = code()
-          insert(element, () => tree, undefined, undefined, { schedule: true })
+          insert(element, code())
         })
-        flush()
       } catch (error) {
         // A cleanup that throws during dispose must not mask the original
         // render error.
@@ -319,64 +279,12 @@ export function createRenderer<NodeType>({
       return disposer!
     },
     insert,
-    spread<T>(node: any, accessor: (() => T) | T, skipChildren?: boolean, options?: RendererEffectOptions) {
-      const resolveSource = (source: unknown): any => (typeof source === "function" ? source() : source)
-      const resolve = () => {
-        const value = resolveSource(accessor) as Record<string, any> | Record<string, any>[] | undefined
-        return Array.isArray(value) ? (merge(...value) as Record<string, any>) : value
-      }
-      if (!skipChildren) {
-        if (Array.isArray(accessor)) {
-          insert(
-            node,
-            () => {
-              for (let index = accessor.length - 1; index >= 0; index--) {
-                const source = resolveSource(accessor[index])
-                if (source != null && "children" in source) return source.children
-              }
-            },
-            undefined,
-            undefined,
-            options,
-          )
-        } else {
-          insert(node, () => resolve()?.children, undefined, undefined, options)
-        }
-      }
-      effect(
-        () => resolve()?.ref,
-        (currentRef) => ref(() => currentRef, node),
-        options,
-      )
-      const prevProps: Record<string, any> = {}
-      effect(
-        () => {
-          const props = resolve() ?? {}
-          const next: Record<string, any> = {}
-          for (const prop in props) {
-            if (prop === "children" || prop === "ref") continue
-            const value = props[prop]
-            // Style stores keep their identity as keys change. Read their
-            // shallow values while tracking so apply can diff both snapshots.
-            next[prop] = prop === "style" && value != null && typeof value === "object" ? { ...value } : value
-          }
-          return next
-        },
-        (props) => {
-          for (const prop in prevProps) {
-            if (prop in props) continue
-            setProperty(node, prop, undefined, prevProps[prop])
-            delete prevProps[prop]
-          }
-          for (const prop in props) {
-            const value = props[prop]
-            if (value === prevProps[prop]) continue
-            setProperty(node, prop, value, prevProps[prop])
-            prevProps[prop] = value
-          }
-        },
-        options,
-      )
+    spread<T>(node: any, accessor: (() => T) | T, skipChildren?: boolean) {
+      if (typeof accessor === "function") {
+        createRenderEffect((current) =>
+          spreadExpression(node, (accessor as () => T)(), current as Record<string, any>, skipChildren),
+        )
+      } else spreadExpression(node, accessor, undefined, skipChildren)
     },
     createElement,
     createTextNode,
@@ -385,12 +293,10 @@ export function createRenderer<NodeType>({
       setProperty(node, name, value, prev)
       return value
     },
-    mergeProps: merge,
-    effect,
+    mergeProps,
+    effect: createRenderEffect,
     memo,
     createComponent,
-    applyRef,
-    ref,
     use(fn, element, arg) {
       return untrack(() => fn(element, arg))
     },

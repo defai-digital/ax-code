@@ -1,5 +1,5 @@
 import { useLanguage } from "@tui/context/language"
-import { createMemo, onSettled } from "solid-js"
+import { createMemo, onMount } from "solid-js"
 import { useKV } from "@tui/context/kv"
 import { useSync } from "@tui/context/sync"
 import { useLocal } from "@tui/context/local"
@@ -22,7 +22,7 @@ export function DialogWorkMode() {
   const local = useLocal()
   const dialog = useDialog()
   const toast = useToast()
-  onSettled(() => dialog.setSize("medium"))
+  onMount(() => dialog.setSize("medium"))
   const current = WorkMode.parse(kv.get("work_mode", WorkMode.DEFAULT))
   const options = createMemo(() =>
     workModePickerOptions({

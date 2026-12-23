@@ -4,15 +4,15 @@ export function createSimpleContext<T, Props extends Record<string, any>>(input:
   name: string
   init: ((input: Props) => T) | (() => T)
 }) {
-  const Context = createContext<T>()
+  const ctx = createContext<T>()
 
   return {
     provider: (props: ParentProps<Props>) => {
       const init = input.init(props)
-      return <Context value={init}>{props.children}</Context>
+      return <ctx.Provider value={init}>{props.children}</ctx.Provider>
     },
     use() {
-      const value = useContext(Context)
+      const value = useContext(ctx)
       if (!value) throw new Error(`${input.name} context must be used within a context provider`)
       return value
     },

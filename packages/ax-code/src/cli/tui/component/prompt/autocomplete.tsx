@@ -10,21 +10,8 @@ import {
 import { pathToFileURL } from "url"
 import fuzzysort from "fuzzysort"
 import { firstBy } from "remeda"
-import { storePath } from "@solidjs/signals"
-import {
-  createMemo,
-  createEffect,
-  flush,
-  isPending,
-  latest,
-  onSettled,
-  onCleanup,
-  For,
-  Show,
-  createSignal,
-  untrack,
-} from "solid-js"
-import { createStore } from "solid-js"
+import { createMemo, createResource, createEffect, onMount, onCleanup, For, Show, createSignal } from "solid-js"
+import { createStore } from "solid-js/store"
 import { useSDK } from "@tui/context/sdk"
 import { useSync } from "@tui/context/sync"
 import { useTheme, selectedForeground } from "@tui/context/theme"
@@ -37,7 +24,7 @@ import { Agent } from "@/agent/agent"
 import { Locale } from "@/util/locale"
 import type { PromptInfo } from "./history"
 import { useFrecency } from "./frecency"
-import { createAbortableAsyncComputation } from "@tui/util/abortable-resource"
+import { createAbortableResourceFetcher } from "@tui/util/abortable-resource"
 import {
   autocompleteOptionID,
   autocompletePopupPlacement,
@@ -317,36 +304,30 @@ export function Autocomplete(props: {
   // On keypress those can be briefly out of sync, so filter() may return an empty/partial string.
   // Copy it into search in an effect because effects run after reactive updates have been rendered and painted
   // so the input has settled and all consumers read the same stable value.
-  const [search, setSearch] = createSignal("", { ownedWrite: true })
-  createEffect(filter, (next) => {
+  const [search, setSearch] = createSignal("")
+  createEffect(() => {
+    const next = filter()
     setSearch(next ? next : "")
   })
 
-  const fetchMergeTargetBranches = createAbortableAsyncComputation(async (_directory: string, signal) => {
-    const result = await sdk.client.vcs.branches({}, { signal })
-    return result.error ? [] : (result.data ?? [])
-  })
-  const mergeTargetBranches = createMemo<string[] | undefined>(
-    (previous) => {
-      const directory =
-        store.visible === "/" && (mergeTargetArgumentPrefix(`/${search()}`)?.length ?? 0) > 0
-          ? (sync.data.path.directory ?? ".")
-          : false
-      return directory === false ? [] : fetchMergeTargetBranches(directory, previous)
-    },
-    { loadingValue: undefined },
+  const [mergeTargetBranches] = createResource(
+    () =>
+      store.visible === "/" && (mergeTargetArgumentPrefix(`/${search()}`)?.length ?? 0) > 0
+        ? (sync.data.path.directory ?? ".")
+        : false,
+    createAbortableResourceFetcher(async (_directory: string, signal) => {
+      const result = await sdk.client.vcs.branches({}, { signal })
+      return result.error ? [] : (result.data ?? [])
+    }),
   )
 
   // When the filter changes due to how TUI works, the mousemove might still be triggered
   // via a synthetic event as the layout moves underneath the cursor. This is a workaround to make sure the input mode remains keyboard so
   // that the mouseover event doesn't trigger when filtering.
-  createEffect(
-    filter,
-    () => {
-      setStore(storePath("input", "keyboard"))
-    },
-    { defer: true },
-  )
+  createEffect(() => {
+    filter()
+    setStore("input", "keyboard")
+  })
 
   function insertPart(text: string, part: PromptInfo["parts"][number]) {
     const input = props.input()
@@ -441,36 +422,38 @@ export function Autocomplete(props: {
     }
   }
 
-  const fetchFiles = createAbortableAsyncComputation(async (query: string, signal) => {
-    if (!store.visible || store.visible === "/") return []
+  const [files] = createResource(
+    // Opening `@` with an empty query must fetch the file list even though
+    // `search()` stays ""; include visibility in the source so `false` -> "@"
+    // triggers a load.
+    () => (store.visible === "@" ? search() : false),
+    createAbortableResourceFetcher(async (query: string, signal) => {
+      if (!store.visible || store.visible === "/") return []
 
-    const { lineRange, baseQuery } = extractLineRange(query ?? "")
+      const { lineRange, baseQuery } = extractLineRange(query ?? "")
 
-    // Snapshot the search directory before the request goes out: sync.data
-    // is a live, app-wide signal that a workspace/session switch mid-flight
-    // would mutate. The results below came from *this* directory (baked
-    // into the request), so path/url construction must anchor on the same
-    // value — reading the signal fresh after the await could resolve
-    // against a directory the user has already navigated away from.
-    const baseDir = (sync.data.path.directory || process.cwd()).replace(/\/+$/, "")
-    const glyphState = glyphs()
-    const anchor = props.anchor()
+      // Snapshot the search directory before the request goes out: sync.data
+      // is a live, app-wide signal that a workspace/session switch mid-flight
+      // would mutate. The results below came from *this* directory (baked
+      // into the request), so path/url construction must anchor on the same
+      // value — reading the signal fresh after the await could resolve
+      // against a directory the user has already navigated away from.
+      const baseDir = (sync.data.path.directory || process.cwd()).replace(/\/+$/, "")
 
-    // Get files from SDK
-    const result = await sdk.client.find.files(
-      {
-        query: baseQuery,
-        limit: 100,
-      },
-      { signal },
-    )
+      // Get files from SDK
+      const result = await sdk.client.find.files(
+        {
+          query: baseQuery,
+          limit: 100,
+        },
+        { signal },
+      )
 
-    const options: AutocompleteOption[] = []
+      const options: AutocompleteOption[] = []
 
-    // Add file options
-    if (!result.error && result.data) {
-      const sortedFiles = untrack(() =>
-        result.data.sort((a, b) => {
+      // Add file options
+      if (!result.error && result.data) {
+        const sortedFiles = result.data.sort((a, b) => {
           const aScore = frecency.getFrecency(a)
           const bScore = frecency.getFrecency(b)
           if (aScore !== bScore) return bScore - aScore
@@ -478,67 +461,63 @@ export function Autocomplete(props: {
           const bDepth = b.split("/").length
           if (aDepth !== bDepth) return aDepth - bDepth
           return a.localeCompare(b)
-        }),
-      )
+        })
 
-      // When nerd-font glyphs are prepended (icon + 2 spaces = 3 cols)
-      // shrink the truncation budget to keep rows from overflowing the
-      // popup width.
-      const glyphReserve = glyphState.enabled ? 3 : 0
-      const width = anchor.width - 4 - glyphReserve
-      options.push(
-        ...sortedFiles.map((item): AutocompleteOption => {
-          const fullPath = `${baseDir}/${item}`
-          const urlObj = pathToFileURL(fullPath)
-          let filename = item
-          if (lineRange && !item.endsWith("/")) {
-            filename = `${item}#${lineRange.startLine}${lineRange.endLine ? `-${lineRange.endLine}` : ""}`
-            urlObj.searchParams.set("start", String(lineRange.startLine))
-            if (lineRange.endLine !== undefined) {
-              urlObj.searchParams.set("end", String(lineRange.endLine))
+        // When nerd-font glyphs are prepended (icon + 2 spaces = 3 cols)
+        // shrink the truncation budget to keep rows from overflowing the
+        // popup width.
+        const glyphReserve = glyphs().enabled ? 3 : 0
+        const width = props.anchor().width - 4 - glyphReserve
+        options.push(
+          ...sortedFiles.map((item): AutocompleteOption => {
+            const fullPath = `${baseDir}/${item}`
+            const urlObj = pathToFileURL(fullPath)
+            let filename = item
+            if (lineRange && !item.endsWith("/")) {
+              filename = `${item}#${lineRange.startLine}${lineRange.endLine ? `-${lineRange.endLine}` : ""}`
+              urlObj.searchParams.set("start", String(lineRange.startLine))
+              if (lineRange.endLine !== undefined) {
+                urlObj.searchParams.set("end", String(lineRange.endLine))
+              }
             }
-          }
-          const url = urlObj.href
+            const url = urlObj.href
 
-          const isDir = item.endsWith("/")
-          const glyph = glyphState.enabled ? (isDir ? glyphState.folder() : glyphState.fileType(item)) : ""
-          const displayPath = Locale.truncateMiddle(filename, width)
-          return {
-            display: glyph ? `${glyph}  ${displayPath}` : displayPath,
-            value: filename,
-            isDirectory: isDir,
-            path: item,
-            group: "Files",
-            onSelect: () => {
-              insertPart(filename, {
-                type: "file",
-                mime: "text/plain",
-                filename,
-                url,
-                source: {
+            const isDir = item.endsWith("/")
+            const glyph = glyphs().enabled ? (isDir ? glyphs().folder() : glyphs().fileType(item)) : ""
+            const displayPath = Locale.truncateMiddle(filename, width)
+            return {
+              display: glyph ? `${glyph}  ${displayPath}` : displayPath,
+              value: filename,
+              isDirectory: isDir,
+              path: item,
+              group: "Files",
+              onSelect: () => {
+                insertPart(filename, {
                   type: "file",
-                  text: {
-                    start: 0,
-                    end: 0,
-                    value: "",
+                  mime: "text/plain",
+                  filename,
+                  url,
+                  source: {
+                    type: "file",
+                    text: {
+                      start: 0,
+                      end: 0,
+                      value: "",
+                    },
+                    path: item,
                   },
-                  path: item,
-                },
-              })
-            },
-          }
-        }),
-      )
-    }
+                })
+              },
+            }
+          }),
+        )
+      }
 
-    return options
-  })
-  // Opening `@` with an empty query must fetch the file list even though
-  // `search()` stays ""; include visibility in the source so `false` -> "@"
-  // triggers a load.
-  const files = createMemo<AutocompleteOption[] | undefined>(
-    (previous) => (store.visible === "@" ? fetchFiles(search(), previous) : []),
-    { loadingValue: [] },
+      return options
+    }),
+    {
+      initialValue: [],
+    },
   )
 
   const mcpResources = createMemo(() => {
@@ -733,7 +712,7 @@ export function Autocomplete(props: {
     // Hidden, the search still tracks every prompt keystroke; nothing reads
     // the result until the popup opens.
     if (!store.visible) return []
-    const filesValue = latest(files)
+    const filesValue = files()
     const agentsValue = agents()
     const commandsValue = commands()
     const refsValue = referenceOptions()
@@ -748,7 +727,7 @@ export function Autocomplete(props: {
     if (store.visible === "/") {
       const branchPrefix = mergeTargetArgumentPrefix(`/${searchValue}`)
       if (branchPrefix !== undefined && branchPrefix.length > 0) {
-        return mergeTargetBranchMatches(latest(mergeTargetBranches) ?? [], branchPrefix).map(
+        return mergeTargetBranchMatches(mergeTargetBranches() ?? [], branchPrefix).map(
           (branch): AutocompleteOption => ({
             display: branch,
             description: "Local Git branch",
@@ -769,7 +748,7 @@ export function Autocomplete(props: {
       return mixed
     }
 
-    if (isPending(files) && prev && prev.length > 0) {
+    if (files.loading && prev && prev.length > 0) {
       return prev
     }
 
@@ -798,15 +777,13 @@ export function Autocomplete(props: {
     return result.map((arr) => arr.obj)
   })
 
-  createEffect(
-    () => ({ query: filter(), options: options() }),
-    () => {
-      // File requests can replace the visible results without changing the query.
-      // A position from the old list must not select a different or missing result.
-      setStore(storePath("selected", 0))
-    },
-    { defer: true },
-  )
+  createEffect(() => {
+    filter()
+    // File requests can replace the visible results without changing the query.
+    // A position from the old list must not select a different or missing result.
+    options()
+    setStore("selected", 0)
+  })
 
   function move(direction: -1 | 1) {
     if (!store.visible) return
@@ -818,7 +795,7 @@ export function Autocomplete(props: {
   }
 
   function moveTo(next: number) {
-    setStore(storePath("selected", next))
+    setStore("selected", next)
     if (!scroll) return
     const target = findRenderableChild<{ id?: string; y: number }>(
       scroll,
@@ -873,7 +850,7 @@ export function Autocomplete(props: {
     input.deleteRange(startCursor.row, startCursor.col, endCursor.row, endCursor.col)
     input.insertText("@" + path)
 
-    setStore(storePath("selected", 0))
+    setStore("selected", 0)
   }
 
   function show(mode: "@" | "/") {
@@ -884,13 +861,10 @@ export function Autocomplete(props: {
     command.keybinds(false)
     scrollOffset = 0
     scroll?.scrollTo(0)
-    setStore((draft) => {
-      Object.assign(draft, {
-        visible: mode,
-        index: props.input().cursorOffset,
-      })
+    setStore({
+      visible: mode,
+      index: props.input().cursorOffset,
     })
-    flush()
   }
 
   function refreshCursorAfterKey() {
@@ -914,8 +888,7 @@ export function Autocomplete(props: {
     // unmatched resume would push the keybind suspend count negative.
     if (!store.visible) return
     command.keybinds(true)
-    setStore(storePath("visible", false))
-    flush()
+    setStore("visible", false)
   }
 
   // If the Prompt unmounts while the dropdown is still open (route change
@@ -925,7 +898,7 @@ export function Autocomplete(props: {
     if (store.visible) command.keybinds(true)
   })
 
-  onSettled(() => {
+  onMount(() => {
     props.ref({
       get visible() {
         return store.visible
@@ -943,7 +916,6 @@ export function Autocomplete(props: {
           ) {
             hide()
           }
-          flush()
           return
         }
 
@@ -968,7 +940,7 @@ export function Autocomplete(props: {
             (cursorStringIndex === value.length && (mergeTargetArgumentPrefix(value)?.length ?? 0) > 0))
         ) {
           show("/")
-          setStore(storePath("index", 0))
+          setStore("index", 0)
           return
         }
 
@@ -983,7 +955,7 @@ export function Autocomplete(props: {
           show("@")
           // store.index is consumed as a display-width offset (filter(),
           // insertPart's deleteRange) — convert the UTF-16 index back.
-          setStore(storePath("index", displayOffsetFromStringIndex(value, idx)))
+          setStore("index", displayOffsetFromStringIndex(value, idx))
         }
       },
       onKeyDown(e: KeyEvent) {
@@ -994,13 +966,13 @@ export function Autocomplete(props: {
           const isNavDown = name === "down" || (ctrlOnly && name === "n")
 
           if (isNavUp) {
-            setStore(storePath("input", "keyboard"))
+            setStore("input", "keyboard")
             move(-1)
             e.preventDefault()
             return true
           }
           if (isNavDown) {
-            setStore(storePath("input", "keyboard"))
+            setStore("input", "keyboard")
             move(1)
             e.preventDefault()
             return true
@@ -1123,14 +1095,14 @@ export function Autocomplete(props: {
                 width="100%"
                 flexShrink={0}
                 onMouseMove={() => {
-                  setStore(storePath("input", "mouse"))
+                  setStore("input", "mouse")
                 }}
                 onMouseOver={() => {
                   if (store.input !== "mouse") return
                   moveTo(optIndex)
                 }}
                 onMouseDown={() => {
-                  setStore(storePath("input", "mouse"))
+                  setStore("input", "mouse")
                   moveTo(optIndex)
                 }}
                 onMouseUp={() => select()}

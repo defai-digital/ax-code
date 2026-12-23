@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { storePath } from "@solidjs/signals"
-import { flush, createStore } from "solid-js"
+import { createStore } from "solid-js/store"
 import {
   createStoreBackedBootstrapTasks,
   type SyncBootstrapAssemblyRequests,
@@ -63,8 +62,7 @@ function createRequests(overrides: Partial<SyncBootstrapAssemblyRequests> = {}):
 describe("tui sync bootstrap assembly", () => {
   test("routes session bootstrap work into the blocking phase in continue mode and applies merged sessions", async () => {
     const [store, setStore] = createState()
-    setStore(storePath("session", [{ id: "ses_2" } as never]))
-    flush()
+    setStore("session", [{ id: "ses_2" } as never])
 
     const tasks = createStoreBackedBootstrapTasks({
       continueFromArgs: true,
@@ -181,8 +179,7 @@ describe("tui sync bootstrap assembly", () => {
 
   test("drops results from a run that is no longer current (workspace switched mid-flight)", async () => {
     const [store, setStore] = createState()
-    setStore(storePath("vcs", { branch: "stale-workspace-branch" }))
-    flush()
+    setStore("vcs", { branch: "stale-workspace-branch" })
 
     let current = true
     const tasks = createStoreBackedBootstrapTasks({

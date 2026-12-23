@@ -2,9 +2,8 @@ import { compactDetail, truncateDetail } from "../../inline/prompt-detail"
 import { useLanguage } from "@tui/context/language"
 import { useContentDimensions } from "@tui/context/content-dimensions"
 import { canPersistPermission, canConfirmPersistentPermission } from "@/permission/interaction"
-import { storePath } from "@solidjs/signals"
-import { createStore } from "solid-js"
-import { children, createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { createStore, produce } from "solid-js/store"
+import { children, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { Portal, useKeyboard, useTerminalDimensions, type JSX } from "ax-tui/solid"
 import type { TextareaRenderable } from "ax-tui"
 import { useKeybind } from "../../context/keybind"
@@ -246,17 +245,19 @@ export function PermissionPrompt(props: {
   // land in one batched flush). Re-arm the latch and stage per request or
   // the previous reply's submitting swallows every input for the new one.
   createEffect(
-    () => props.request.id,
-    (id) =>
-      setStore(() => ({
-        stage: "permission",
-        alwaysRequestID: undefined,
-        allowlistRequestID: undefined,
-        // Always re-arm from a clean latch for the new request id so a
-        // mid-flight previous reply cannot leave submitting=true.
-        latch: createPermissionSubmitLatch(id),
-      })),
-    { defer: true },
+    on(
+      () => props.request.id,
+      (id) =>
+        setStore({
+          stage: "permission",
+          alwaysRequestID: undefined,
+          allowlistRequestID: undefined,
+          // Always re-arm from a clean latch for the new request id so a
+          // mid-flight previous reply cannot leave submitting=true.
+          latch: createPermissionSubmitLatch(id),
+        }),
+      { defer: true },
+    ),
   )
 
   // A reply the server accepts for an already-dead ask (the awaiting turn
@@ -266,14 +267,16 @@ export function PermissionPrompt(props: {
   // event-driven removal is a no-op when it also arrives. See
   // .internal/bugs BUG-005.
   function removeRequestLocally(sessionID: string, id: string) {
-    sync.set(($store) => {
-      const draft = $store.permission
-      const list = draft[sessionID]
-      if (!list) return
-      const index = list.findIndex((x) => x.id === id)
-      if (index >= 0) list.splice(index, 1)
-      if (list.length === 0) delete draft[sessionID]
-    })
+    sync.set(
+      "permission",
+      produce((draft: Record<string, PermissionRequest[]>) => {
+        const list = draft[sessionID]
+        if (!list) return
+        const index = list.findIndex((x) => x.id === id)
+        if (index >= 0) list.splice(index, 1)
+        if (list.length === 0) delete draft[sessionID]
+      }),
+    )
   }
 
   const session = createMemo(() => sync.data.session.find((s) => s.id === props.request.sessionID))
@@ -302,31 +305,18 @@ export function PermissionPrompt(props: {
   const { theme } = useTheme()
 
   const allowlistAvailable = createMemo(() => canSaveWebMcpApproval(props.request))
-  createEffect(
-    () => ({
-      stage: store.stage,
-      available: canSaveWebMcpApproval(props.request, store.allowlistRequestID),
-    }),
-    ({ stage, available }) => {
-      if (stage === "webmcp-allowlist" && !available) {
-        setStore((draft) => {
-          Object.assign(draft, { stage: "permission", allowlistRequestID: undefined })
-        })
-      }
-    },
-  )
+  createEffect(() => {
+    if (store.stage === "webmcp-allowlist" && !canSaveWebMcpApproval(props.request, store.allowlistRequestID)) {
+      setStore({ stage: "permission", allowlistRequestID: undefined })
+    }
+  })
 
   const allowAlwaysAvailable = createMemo(() => canPersistPermission(props.request))
-  createEffect(
-    () => ({ stage: store.stage, available: allowAlwaysAvailable() }),
-    ({ stage, available }) => {
-      if (stage === "always" && !available) {
-        setStore((draft) => {
-          Object.assign(draft, { stage: "permission", alwaysRequestID: undefined })
-        })
-      }
-    },
-  )
+  createEffect(() => {
+    if (store.stage === "always" && !allowAlwaysAvailable()) {
+      setStore({ stage: "permission", alwaysRequestID: undefined })
+    }
+  })
 
   // ADR-138 idle "Allow once": the server stamps autoOnceAt on asks that will
   // auto-reply "once" after a deadline (opt-in, full-access + autonomous,
@@ -335,18 +325,20 @@ export function PermissionPrompt(props: {
   // event unmounts this prompt, so the client never submits itself.
   const [secondsLeft, setSecondsLeft] = createSignal<number | undefined>(undefined)
   createEffect(
-    () => [props.request.id, props.request.autoOnceAt],
-    () => {
-      const at = props.request.autoOnceAt
-      if (!at) {
-        setSecondsLeft(undefined)
-        return
-      }
-      const update = () => setSecondsLeft(Math.max(0, Math.ceil((at - Date.now()) / 1000)))
-      update()
-      const interval = setInterval(update, 1_000)
-      return () => clearInterval(interval)
-    },
+    on(
+      () => [props.request.id, props.request.autoOnceAt],
+      () => {
+        const at = props.request.autoOnceAt
+        if (!at) {
+          setSecondsLeft(undefined)
+          return
+        }
+        const update = () => setSecondsLeft(Math.max(0, Math.ceil((at - Date.now()) / 1000)))
+        update()
+        const interval = setInterval(update, 1_000)
+        onCleanup(() => clearInterval(interval))
+      },
+    ),
   )
 
   const baseOptions = createMemo(() => {
@@ -370,7 +362,7 @@ export function PermissionPrompt(props: {
     // request is already in flight. See #241.
     const next = tryBeginPermissionSubmit(store.latch, props.request.id)
     if (!next) return
-    setStore(storePath("latch", next))
+    setStore("latch", next)
     // Capture the reply target now: by the time the reply resolves,
     // props.request may already be the next queued request.
     const { sessionID, id, permission } = props.request
@@ -391,7 +383,7 @@ export function PermissionPrompt(props: {
         // so a transient API/network error does not permanently wedge the
         // prompt. The prompt stays mounted on failure, so the user can
         // retry. See #255, #341.
-        setStore(storePath("latch", endPermissionSubmitFor(store.latch, id)))
+        setStore("latch", endPermissionSubmitFor(store.latch, id))
         log.warn(failureLabel, { error, requestID: id })
         toast.show({
           message: error instanceof Error ? error.message : failureMessage,
@@ -704,9 +696,7 @@ export function PermissionPrompt(props: {
           escapeKey="cancel"
           onSelect={(option) => {
             if (option === "cancel") {
-              setStore((draft) => {
-                Object.assign(draft, { stage: "permission", allowlistRequestID: undefined })
-              })
+              setStore({ stage: "permission", allowlistRequestID: undefined })
               return
             }
             if (!canSaveWebMcpApproval(props.request, store.allowlistRequestID)) return
@@ -756,9 +746,7 @@ export function PermissionPrompt(props: {
           onSelect={(option) => {
             const canConfirm =
               option === "confirm" && canConfirmPersistentPermission(props.request, store.alwaysRequestID)
-            setStore((draft) => {
-              Object.assign(draft, { stage: "permission", alwaysRequestID: undefined })
-            })
+            setStore({ stage: "permission", alwaysRequestID: undefined })
             if (!canConfirm) return
             submitPermissionReply(
               () =>
@@ -790,7 +778,7 @@ export function PermissionPrompt(props: {
             )
           }}
           onCancel={() => {
-            setStore(storePath("stage", "permission"))
+            setStore("stage", "permission")
           }}
         />
       </Match>
@@ -859,21 +847,17 @@ export function PermissionPrompt(props: {
           onSelect={(option) => {
             if (option === "allowlist") {
               if (!allowlistAvailable()) return
-              setStore((draft) => {
-                Object.assign(draft, { stage: "webmcp-allowlist", allowlistRequestID: props.request.id })
-              })
+              setStore({ stage: "webmcp-allowlist", allowlistRequestID: props.request.id })
               return
             }
             if (option === "always") {
               if (!allowAlwaysAvailable()) return
-              setStore((draft) => {
-                Object.assign(draft, { stage: "always", alwaysRequestID: props.request.id })
-              })
+              setStore({ stage: "always", alwaysRequestID: props.request.id })
               return
             }
             if (option === "reject") {
               if (session()?.parentID) {
-                setStore(storePath("stage", "reject"))
+                setStore("stage", "reject")
                 return
               }
               submitPermissionReply(
@@ -1009,18 +993,13 @@ export function PermissionChoicePrompt<const T extends Record<string, string>>(p
     selected: keys()[0],
     expanded: false,
   })
-  createEffect(
-    () => store.expanded,
-    (expanded) => props.onFullscreenChange?.(expanded),
-  )
+  createEffect(() => props.onFullscreenChange?.(store.expanded))
   // Clamp the selection back into range whenever the option set changes, so it
   // never points at an option the new request removed.
-  createEffect(
-    () => ({ keys: keys(), selected: store.selected }),
-    ({ keys, selected }) => {
-      if (!keys.includes(selected)) setStore(storePath("selected", keys[0]))
-    },
-  )
+  createEffect(() => {
+    const current = keys()
+    if (!current.includes(store.selected)) setStore("selected", current[0])
+  })
   const narrow = createMemo(() => permissionOptionsStack(dimensions().width, Object.values(props.options)))
   const dialog = useDialog()
 
@@ -1029,38 +1008,34 @@ export function PermissionChoicePrompt<const T extends Record<string, string>>(p
 
     if (keybind.match("permission_option_previous", evt)) {
       evt.preventDefault()
-      evt.stopPropagation()
       const current = keys()
       const idx = current.indexOf(store.selected)
       const next = current[(idx - 1 + current.length) % current.length]
-      setStore(storePath("selected", next))
+      setStore("selected", next)
     }
 
     if (keybind.match("permission_option_next", evt)) {
       evt.preventDefault()
-      evt.stopPropagation()
       const current = keys()
       const idx = current.indexOf(store.selected)
       const next = current[(idx + 1) % current.length]
-      setStore(storePath("selected", next))
+      setStore("selected", next)
     }
 
     if (CONFIRM_KEYS.has(evt.name)) {
       evt.preventDefault()
-      evt.stopPropagation()
       props.onSelect(store.selected)
     }
 
     if (props.escapeKey && (evt.name === "escape" || keybind.match("app_exit", evt))) {
       evt.preventDefault()
-      evt.stopPropagation()
       props.onSelect(props.escapeKey)
     }
 
     if (props.fullscreen && keybind.match("permission_fullscreen_toggle", evt)) {
       evt.preventDefault()
       evt.stopPropagation()
-      setStore(storePath("expanded", (v) => !v))
+      setStore("expanded", (v) => !v)
     }
   })
 
@@ -1125,9 +1100,9 @@ export function PermissionChoicePrompt<const T extends Record<string, string>>(p
                       ? theme.warning
                       : theme.backgroundMenu
                 }
-                onMouseOver={() => setStore(storePath("selected", option))}
+                onMouseOver={() => setStore("selected", option)}
                 onMouseUp={() => {
-                  setStore(storePath("selected", option))
+                  setStore("selected", option)
                   props.onSelect(option)
                 }}
               >

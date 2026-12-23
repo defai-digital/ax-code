@@ -5,7 +5,7 @@ import { useDialog } from "./dialog"
 import { useDialogFocus } from "./dialog-focus"
 import { useKeymap, useTerminalDimensions } from "ax-tui/solid"
 import { useKeybind } from "@tui/context/keybind"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { dialogHelpBodyHeight, dialogHelpGroups } from "./dialog-help-view-model"
 import { dialogHelpSearchGroups } from "./dialog-help-search"
 import { focusRenderable, isRenderableAlive } from "@tui/util/renderable-safety"
@@ -50,30 +50,33 @@ export function DialogHelp() {
   // second Escape handler with different ordering or selection semantics.
   onCleanup(dialog.registerEscapeHandler(clearSearch))
 
-  createEffect(root, (target) => {
+  createEffect(() => {
+    const target = root()
     if (!target) return
-    return keys.register({
-      target,
-      scope: "focus-within",
-      enabled: () => dialog.stack.at(-1) === owner,
-      bindings: [
-        { id: "help.close", keys: "enter", handler: () => dialog.clear() },
-        { id: "help.up", keys: "up", handler: () => scroll?.scrollBy(-1) },
-        { id: "help.down", keys: "down", handler: () => scroll?.scrollBy(1) },
-        {
-          id: "help.pageup",
-          keys: "pageup",
-          handler: () => scroll?.scrollBy(-Math.max(1, maxBodyHeight() - 1)),
-        },
-        {
-          id: "help.pagedown",
-          keys: "pagedown",
-          handler: () => scroll?.scrollBy(Math.max(1, maxBodyHeight() - 1)),
-        },
-      ],
-    })
+    onCleanup(
+      keys.register({
+        target,
+        scope: "focus-within",
+        enabled: () => dialog.stack.at(-1) === owner,
+        bindings: [
+          { id: "help.close", keys: "enter", handler: () => dialog.clear() },
+          { id: "help.up", keys: "up", handler: () => scroll?.scrollBy(-1) },
+          { id: "help.down", keys: "down", handler: () => scroll?.scrollBy(1) },
+          {
+            id: "help.pageup",
+            keys: "pageup",
+            handler: () => scroll?.scrollBy(-Math.max(1, maxBodyHeight() - 1)),
+          },
+          {
+            id: "help.pagedown",
+            keys: "pagedown",
+            handler: () => scroll?.scrollBy(Math.max(1, maxBodyHeight() - 1)),
+          },
+        ],
+      }),
+    )
   })
-  createEffect(query, () => scroll?.scrollTo(0))
+  createEffect(on(query, () => scroll?.scrollTo(0)))
 
   return (
     <box ref={setRoot} paddingLeft={2} paddingRight={2} gap={1}>

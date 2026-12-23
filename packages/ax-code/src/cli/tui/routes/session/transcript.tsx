@@ -1,8 +1,8 @@
 import { imagePreviewLabel, isImagePreviewCandidate } from "@tui/ui/image-preview-source"
 import { ImagePreviewLink } from "@tui/ui/image-preview-link"
 import { useLanguage } from "@tui/context/language"
-import { createMemo, createSignal, Errored, For, Match, Show, Switch, untrack } from "solid-js"
-import { Dynamic } from "ax-tui/solid"
+import { createMemo, createSignal, ErrorBoundary, For, Match, Show, Switch, untrack } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import { stringToStyledText, TextAttributes } from "ax-tui"
 import { SplitBorder } from "@tui/component/border"
 import { Spinner } from "@tui/component/spinner"
@@ -334,11 +334,25 @@ export function AssistantMessage(props: { message: AssistantMessage; parts: Part
       isLast: props.last,
     })
   })
-  // Key rows by their stable part IDs instead of wrapper identity. Store
-  // updates replace part proxies, so retaining a wrapper would freeze its
-  // contents; a custom Solid 2 key forwards the fresh value without remounting
-  // the row and resetting its expanded or folded state.
-  const displayParts = createMemo(() => coalesceParts(props.parts))
+  // coalesceParts() fabricates new wrapper objects every run and <For> keys
+  // rows by identity, so without caching every streamed part would recreate
+  // ALL rows — resetting per-row expanded signals on single-part rows
+  // mid-turn. Reuse the previous wrapper whenever its inputs are unchanged
+  // (part store proxies are identity-stable unless the part itself was
+  // replaced) so only genuinely-updated rows are recreated.
+  let displayPartCache = new Map<string, DisplayPart>()
+  const displayParts = createMemo(() => {
+    const cache = new Map<string, DisplayPart>()
+    const result = coalesceParts(props.parts).map((entry) => {
+      const key = entry.kind === "single" ? `single:${entry.part.id}` : `coalesced:${entry.key}`
+      const cached = displayPartCache.get(key)
+      const stable = cached && sameDisplayPart(cached, entry) ? cached : entry
+      cache.set(key, stable)
+      return stable
+    })
+    displayPartCache = cache
+    return result
+  })
   // Coalesced-group expand state lives at message scope because a growing
   // run replaces its wrapper (the parts array changes); per-row state inside
   // CoalescedTool would reset every time a new tool call streamed in. Keyed
@@ -360,20 +374,12 @@ export function AssistantMessage(props: { message: AssistantMessage; parts: Part
           <Spinner color={theme.textMuted}>{uiText("ui.thinking")}</Spinner>
         </box>
       </Show>
-      <For each={displayParts()} keyed={displayPartKey}>
+      <For each={displayParts()}>
         {(entry, index) => {
           const isLast = createMemo(() => index() === displayParts().length - 1)
-          const coalesced = createMemo(() => {
-            const value = entry()
-            return value.kind === "coalesced" ? value : undefined
-          })
-          const single = createMemo(() => {
-            const value = entry()
-            return value.kind === "single" ? value : undefined
-          })
           return (
             <Switch>
-              <Match when={coalesced()}>
+              <Match when={entry.kind === "coalesced" && entry}>
                 {(group) => (
                   <CoalescedTool
                     group={group()}
@@ -383,12 +389,17 @@ export function AssistantMessage(props: { message: AssistantMessage; parts: Part
                   />
                 )}
               </Match>
-              <Match when={single()}>
+              <Match when={entry.kind === "single" && entry}>
                 {(single) => {
                   const component = createMemo(() => PART_MAPPING[single().part.type as keyof typeof PART_MAPPING])
                   return (
                     <Show when={component()}>
-                      <Dynamic component={component()} last={isLast()} part={single().part as any} message={props.message} />
+                      <Dynamic
+                        last={isLast()}
+                        component={component()}
+                        part={single().part as any}
+                        message={props.message}
+                      />
                     </Show>
                   )
                 }}
@@ -679,13 +690,9 @@ function TextPart(props: { last: boolean; part: TextPart; message: AssistantMess
       >
         <Switch>
           <Match when={renderMode() === "plain"}>
-            <text
-              wrapMode="word"
-              flexShrink={0}
-              content={visibleText()}
-              fg={theme.text}
-              bg={isLiveAutonomous() ? autonomousBg() : undefined}
-            />
+            <text wrapMode="word" fg={theme.text} bg={isLiveAutonomous() ? autonomousBg() : undefined}>
+              {visibleText()}
+            </text>
           </Match>
           <Match when={renderMode() === "markdown"}>
             <markdown
@@ -768,7 +775,7 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
 
   return (
     <Show when={!shouldHide()}>
-      <Errored
+      <ErrorBoundary
         fallback={
           <box paddingLeft={3} flexDirection="row" gap={1}>
             <text fg={theme.warning}>{"▲"}</text>
@@ -800,7 +807,7 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
             )}
           </For>
         </Show>
-      </Errored>
+      </ErrorBoundary>
     </Show>
   )
 }
@@ -842,6 +849,13 @@ function CoalescedTool(props: {
   )
 }
 
-function displayPartKey(entry: DisplayPart): string {
-  return entry.kind === "single" ? `single:${entry.part.id}` : `coalesced:${entry.key}`
+// Two DisplayPart wrappers are interchangeable when they reference the exact
+// same part objects — store proxies keep their identity unless the underlying
+// part was replaced by a sync event, so this only misses when the part (or a
+// coalesced run's membership) actually changed.
+function sameDisplayPart(a: DisplayPart, b: DisplayPart): boolean {
+  if (a.kind === "single" && b.kind === "single") return a.part === b.part
+  if (a.kind === "coalesced" && b.kind === "coalesced")
+    return a.key === b.key && a.parts.length === b.parts.length && a.parts.every((part, i) => part === b.parts[i])
+  return false
 }

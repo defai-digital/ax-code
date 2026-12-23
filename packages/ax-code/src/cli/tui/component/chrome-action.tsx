@@ -1,6 +1,5 @@
 import { useLanguage } from "../context/language"
-import type { JSX } from "ax-tui/solid"
-import { createSignal } from "solid-js"
+import { createSignal, type JSX } from "solid-js"
 import { TextAttributes, RGBA } from "ax-tui"
 import { useTheme } from "@tui/context/theme"
 

@@ -1,5 +1,4 @@
-import type { JSX } from "ax-tui/solid"
-import { Show } from "solid-js"
+import { type JSX, Show } from "solid-js"
 import { KeyHint } from "@tui/ui/primitives/key-hint"
 import { footerHintWidth } from "./footer-layout"
 

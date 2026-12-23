@@ -33,7 +33,7 @@ function setup() {
   const dialog = { clear: vi.fn(), stack: [], replace: vi.fn() } as unknown as DialogContext
   const host: PromptCommandsInput = {
     input: () => current!,
-    store: { mode: "normal", prompt: { input: "draft", parts: [] }, extmarkToPartIndex: new Map() },
+    store: { mode: "normal", prompt: { input: "draft", parts: [] } },
     setStore: vi.fn(),
     setExpandedPastes: vi.fn(),
     submit: vi.fn(),
