@@ -62,9 +62,13 @@ onlyBuiltDependencies:
   - node-pty-prebuilt-multiarch
 
 overrides:
+  "semver@>=5 <5.7.3": "5.7.3"
+  "semver@>=6 <6.3.2": "6.3.2"
+  "semver@>=7 <7.8.6": "7.8.6"
+  "tedious@>=18 <20.4.1": "20.4.1"
   "glob@<14.0.6": "14.0.6"
   "minimatch@<11.0.10": "11.0.10"
-  "vite@>=8.0.0 <8.1.6": "8.1.6"
+  "vite@>=8.0.0 <8.1.7": "8.1.7"
   "@ai-sdk/provider-utils@>=4.0.0 <4.0.33": "4.0.33"
   "serialize-javascript": ">=7.0.5"
   "seroval": ">=1.6.11"
@@ -113,7 +117,6 @@ patchedDependencies:
   "@msgpack/msgpack@3.1.3": "patches/@msgpack__msgpack@3.1.3.patch"
   "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch"
   "node-pty-prebuilt-multiarch@0.10.1-pre.5": "patches/node-pty-prebuilt-multiarch@0.10.1-pre.5.patch"
-  "sprintf-js@1.1.3": "patches/sprintf-js@1.1.3.patch"
   "picomatch@2.3.2": "patches/picomatch@2.3.2.patch"
   "picomatch@4.0.7": "patches/picomatch@4.0.7.patch"
   "vscode-jsonrpc@8.2.1": "patches/vscode-jsonrpc@8.2.1.patch"
