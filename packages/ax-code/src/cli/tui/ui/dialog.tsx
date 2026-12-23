@@ -111,11 +111,10 @@ function init(onUnavailable?: () => void) {
 
   useKeyboard((evt) => {
     if (evt.defaultPrevented) return
-    // An open context menu closes on any key. Escape is swallowed so the
-    // dialog behind the menu stays open; other keys continue to their target.
+    // Dismissing a menu must not also dismiss or submit the dialog underneath.
     if (contextMenu.current) {
       contextMenu.close()
-      if (evt.name === "escape") {
+      if (evt.name === "escape" || (evt.name === "return" && store.stack.length > 0)) {
         evt.preventDefault()
         evt.stopPropagation()
         return

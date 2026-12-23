@@ -317,6 +317,63 @@ try {
       assert.equal(accepted, 1, "confirmation fired more than once before the next render")
       assert(setup.captureCharFrame().includes("Follow-up question"), "confirming closed the next dialog")
 
+      const confirmation = DialogConfirm.show(dialog, "Behind menu", "Proceed?")
+      await setup.flush()
+      dialog.contextMenu.openAt({ kind: "clipboard", x: 1, y: 1, copy: true, paste: false })
+      await setup.flush()
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      assert.equal(dialog.contextMenu.current, undefined)
+      assert.equal(dialog.stack.length, 1, "closing a context menu accepted the confirmation underneath")
+      pressEscape()
+      assert.equal(await confirmation, undefined)
+
+      let followUpAccepted = 0
+      dialog.replace(() => (
+        <DialogConfirm
+          title="Start action"
+          message="Continue?"
+          onConfirm={() =>
+            dialog.replace(() => (
+              <DialogConfirm title="Final check" message="Proceed?" onConfirm={() => followUpAccepted++} />
+            ))
+          }
+        />
+      ))
+      await setup.flush()
+      setup.mockInput.pressKey("RETURN")
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      assert.equal(followUpAccepted, 0, "repeated Enter accepted the follow-up confirmation")
+      setup.renderer.keyInput.processParsedKey({
+        name: "return",
+        ctrl: false,
+        meta: false,
+        shift: false,
+        option: false,
+        number: false,
+        sequence: "\r",
+        raw: "\r",
+        eventType: "repeat",
+        repeated: true,
+        source: "kitty",
+      })
+      await setup.flush()
+      assert.equal(followUpAccepted, 0, "holding Enter accepted the follow-up confirmation")
+      setup.mockInput.pressKey("RETURN")
+      await setup.flush()
+      assert.equal(followUpAccepted, 1, "fresh Enter did not accept the follow-up confirmation")
+
+      dialog.replace(() => <DialogSelect title="Filter items" options={[{ value: 1, title: "Test" }]} />)
+      await setup.flush()
+      await setup.renderOnce()
+      await setup.mockInput.typeText("te")
+      await setup.flush()
+      pressEscape()
+      assert.equal(dialog.stack.length, 1, "Escape closed a filtered picker instead of clearing search")
+      pressEscape()
+      assert.equal(dialog.stack.length, 0, "second Escape did not close the cleared picker")
+
       let selections = 0
       const showPicker = () =>
         dialog.replace(() => (

@@ -3,8 +3,9 @@ import { TextAttributes } from "ax-tui"
 import { useTheme } from "../context/theme"
 import { useDialog, type DialogContext } from "./dialog"
 import { createStore } from "solid-js/store"
-import { For } from "solid-js"
+import { For, onCleanup } from "solid-js"
 import { useKeyboard } from "ax-tui/solid"
+import { scheduleMicrotaskTask } from "@tui/util/microtask"
 import { useToast } from "./toast"
 import { Log } from "@/util/log"
 
@@ -30,6 +31,17 @@ export function DialogConfirm(props: DialogConfirmProps) {
     active: "confirm" as "confirm" | "cancel",
   })
   let submitted = false
+  // Solid can mount a follow-up confirmation inside the first Enter handler.
+  // Consume repeated input from that turn before the new choice is actionable.
+  let ready = false
+  onCleanup(
+    scheduleMicrotaskTask(
+      () => {
+        ready = true
+      },
+      { name: "dialog-confirm-ready" },
+    ),
+  )
 
   function runDialogConfirmAction(action: () => unknown, failureMessage: string) {
     const fail = (error: unknown) => {
@@ -68,7 +80,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
       // Consume Enter before clearing the modal can refocus the prompt.
       evt.preventDefault()
       evt.stopPropagation()
-      submit(store.active)
+      if (ready && evt.eventType !== "repeat" && !evt.repeated) submit(store.active)
     }
 
     if (evt.name === "left" || evt.name === "right") {
