@@ -154,8 +154,12 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     // Turns another runtime (Desktop, a second CLI) runs on an open session reach the shared store
     // but never this TUI's event stream; follow them by polling the newest message (#52).
     const externalSessionWatch = createExternalSessionWatch({
-      async fetchLatest(sessionID) {
-        const result = await sdk.client.session.messages({ sessionID, limit: 1 }, { throwOnError: true })
+      async fetchLatest(sessionID, options) {
+        // The watch aborts a lookup at its deadline; forwarding the signal lets the request itself be cancelled.
+        const result = await sdk.client.session.messages(
+          { sessionID, limit: 1 },
+          { throwOnError: true, signal: options?.signal },
+        )
         return result.data?.at(-1)
       },
       localFingerprint(sessionID) {

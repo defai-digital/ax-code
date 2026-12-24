@@ -197,7 +197,7 @@ export namespace BrowserWorkbench {
     if (args.action === "author") {
       const file = BrowserInventory.SourceFiles.parse([args.module])[0]!
       const source = await readLocalSource(Instance.worktree, file, allow)
-      if (!BrowserAuthoring.hasExport(source.content, args.exportName))
+      if (!(await BrowserAuthoring.hasExport(source.content, args.exportName)))
         throw new Error("An explicit exported application function is required")
       return result("WebMCP application integration", {
         ...BrowserAuthoring.generate(args),

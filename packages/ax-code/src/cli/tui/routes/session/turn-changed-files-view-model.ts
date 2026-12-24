@@ -109,6 +109,44 @@ export type TurnMessage = {
   time?: { created?: number; completed?: number }
 }
 
+/** User-message summary diffs, tolerating missing or malformed payloads. */
+function turnSummaryDiffs(summary: unknown): readonly TurnFileDiff[] {
+  if (summary && typeof summary === "object" && Array.isArray((summary as { diffs?: unknown }).diffs)) {
+    return (summary as { diffs: TurnFileDiff[] }).diffs
+  }
+  return []
+}
+
+/**
+ * Changed-files rows keyed by the assistant message id that ends each turn.
+ * Equivalent to calling `turnRowForAssistant` for every message id, but walks
+ * the list once: the transcript renders one row per assistant message, so a
+ * per-row scan made every appended message re-run O(assistant rows x messages)
+ * work.
+ */
+export function turnRowsByAssistant(messages: readonly TurnMessage[]): Map<string, TurnChangedFiles> {
+  const firstAssistantByID = new Map<string, TurnMessage>()
+  const firstUserByID = new Map<string, TurnMessage>()
+  const lastAssistantByParent = new Map<string, TurnMessage>()
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      if (!firstAssistantByID.has(message.id)) firstAssistantByID.set(message.id, message) // @scan-suppress lifecycle_scan
+      if (message.parentID) lastAssistantByParent.set(message.parentID, message) // @scan-suppress lifecycle_scan
+    } else if (message.role === "user" && !firstUserByID.has(message.id)) {
+      firstUserByID.set(message.id, message) // @scan-suppress lifecycle_scan
+    }
+  }
+  const rows = new Map<string, TurnChangedFiles>()
+  for (const [id, assistant] of firstAssistantByID) {
+    if (!assistant.parentID || !assistant.time?.completed) continue
+    // Only the last assistant message in array order for the turn gets the row.
+    if (lastAssistantByParent.get(assistant.parentID)?.id !== id) continue
+    const row = turnChangedFiles(turnSummaryDiffs(firstUserByID.get(assistant.parentID)?.summary))
+    if (row) rows.set(id, row) // @scan-suppress lifecycle_scan - Call-local result is returned to the caller.
+  }
+  return rows
+}
+
 /**
  * Changed-files row for the assistant message that ENDS a turn: the user
  * message's `summary.diffs` (already computed per turn by the session summary),

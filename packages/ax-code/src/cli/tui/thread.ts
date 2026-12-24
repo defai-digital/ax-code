@@ -531,11 +531,34 @@ async function createBackendRuntime(input: {
   }
 }
 
+// Server routes that await model or command work before responding need a
+// much larger deadline than control-plane RPCs; `/compact` alone often exceeds
+// the default 60s timeout with a large context or a local model.
+export const LONG_REQUEST_RPC_TIMEOUT_MS = 30 * 60 * 1000
+
+// Synchronous session routes from the generated SDK that await the model:
+// summarize, recap, command, shell, and prompt (`/message`). Async variants
+// (`prompt_async`, `command_async`, `shell_async`) return immediately and keep
+// the default deadline.
+const LONG_REQUEST_ROUTE_PATTERN = /(?:^|\/)session\/[^/]+\/(?:summarize|recap|command|shell|message)$/
+
+export function workerFetchTimeoutMs(method: string, url: string): number | undefined {
+  if (method.toUpperCase() !== "POST") return undefined
+  let pathname: string
+  try {
+    pathname = new URL(url).pathname
+  } catch {
+    return undefined
+  }
+  return LONG_REQUEST_ROUTE_PATTERN.test(pathname) ? LONG_REQUEST_RPC_TIMEOUT_MS : undefined
+}
+
 export function createWorkerFetch(client: RpcClient): typeof fetch {
   const fn = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init)
     request.signal.throwIfAborted()
     const body = request.body ? await request.text() : undefined
+    const timeoutMs = workerFetchTimeoutMs(request.method, request.url)
     const result = await client.call(
       "fetch",
       {
@@ -544,7 +567,7 @@ export function createWorkerFetch(client: RpcClient): typeof fetch {
         headers: Object.fromEntries(request.headers.entries()),
         body,
       },
-      { signal: request.signal },
+      timeoutMs === undefined ? { signal: request.signal } : { signal: request.signal, timeoutMs },
     )
     request.signal.throwIfAborted()
     const nullBody = request.method === "HEAD" || [204, 205, 304].includes(result.status)

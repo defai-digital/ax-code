@@ -156,22 +156,33 @@ function hostnameVariants(): string[] {
   return hostnameVariantsCache
 }
 
+/** Test-only: forget the memoized hostname variants so the next lookup runs `scutil` again. */
+export function __resetHostnameVariantsCacheForTests(): void {
+  hostnameVariantsCache = undefined
+}
+
 /**
- * All derivation passwords worth trying, most likely first: the current
- * machine ID (with install secret when present), then hostname variants.
- * Each hostname contributes a secret-backed and a legacy secret-less form.
+ * Derivation passwords worth trying, most likely first: the current machine
+ * ID (with install secret when present), then hostname variants. Each hostname
+ * contributes a secret-backed and a legacy secret-less form.
+ *
+ * A generator rather than an array: resolving the hostname variants spawns
+ * `scutil`, and the first password decrypts every entry this install wrote,
+ * so that lookup must only run once the primary password has failed.
  */
-function candidatePasswords(): string[] {
+function* candidatePasswords(): Generator<string> {
   const secret = getInstallSecret()
-  const passwords = new Set<string>()
-  const add = (hostname: string) => {
+  const seen = new Set<string>()
+  const add = function* (hostname: string): Generator<string> {
     const base = `${hostname}-${os.platform()}-${os.arch()}`
-    if (secret) passwords.add(`${base}-${secret}`)
-    passwords.add(base)
+    for (const password of secret ? [`${base}-${secret}`, base] : [base]) {
+      if (seen.has(password)) continue
+      seen.add(password)
+      yield password
+    }
   }
-  add(os.hostname())
-  for (const hostname of hostnameVariants()) add(hostname)
-  return [...passwords]
+  yield* add(os.hostname())
+  for (const hostname of hostnameVariants()) yield* add(hostname)
 }
 
 // PBKDF2 is deterministic, so within one process the same
@@ -271,7 +282,6 @@ function decryptDetailed(value: EncryptedValue): { plaintext: string; usedFallba
   // legacy entries to a proper 32-byte random salt.
   const salt = value.salt ? decodeBase64Field(value.salt, "salt", SALT_LENGTH) : iv.subarray(0, SALT_LENGTH)
 
-  const passwords = candidatePasswords()
   const primaryIterations = value.version >= 2 ? PBKDF2_ITERATIONS_V2 : PBKDF2_ITERATIONS
   const remember = (entry: DecryptCacheEntry) => {
     if (decryptCache.size >= DECRYPT_CACHE_LIMIT) decryptCache.clear()
@@ -281,7 +291,14 @@ function decryptDetailed(value: EncryptedValue): { plaintext: string; usedFallba
   // Pass 1: the derivation a current build would have used, across every
   // known machine ID. This recovers entries written under a previous
   // hostname without paying for legacy-iteration attempts on the hot path.
-  for (const [index, password] of passwords.entries()) {
+  // Candidates are pulled one at a time so the common case stops before the
+  // hostname lookup; the position in the list still marks the fallback.
+  // The candidates seen here are replayed in pass 2, so both passes try one
+  // snapshot of machine ids even if the hostname changes in between.
+  const passwords: string[] = []
+  let index = 0
+  for (const password of candidatePasswords()) {
+    passwords.push(password)
     try {
       const result = {
         plaintext: decryptWithPassword(password, encrypted, iv, salt, tag, primaryIterations),
@@ -292,6 +309,7 @@ function decryptDetailed(value: EncryptedValue): { plaintext: string; usedFallba
     } catch {
       log.debug(`key derivation attempt failed (machine id #${index}, current iterations)`)
     }
+    index += 1
   }
 
   // Pass 2: legacy iteration counts (pre-v2 builds and ax-cli imports).

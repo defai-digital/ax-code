@@ -26,6 +26,11 @@ const log = Log.create({ service: "isolation.os-sandbox" })
 export namespace OsSandbox {
   const bwrapProbeResults = new Map<string, { usable: boolean; detail: string }>()
 
+  /** Test-only: drop cached sandbox usability probes. */
+  export function resetSandboxProbeCacheForTest(): void {
+    bwrapProbeResults.clear()
+  }
+
   export type Backend = "app" | "os" | "auto"
 
   export type Availability =

@@ -670,15 +670,24 @@ export namespace BackgroundShell {
     try {
       await Shell.killTree(proc, { exited: () => entry.exited })
       if (entry.status === "running" && (proc.pid || entry.exited)) {
+        let timedOut = false
         await new Promise<void>((resolve) => {
           const done = () => {
             clearTimeout(timer)
             proc.off("close", done)
             resolve()
           }
-          const timer = setTimeout(done, BASH_PIPE_DRAIN_MS)
+          const timer = setTimeout(() => {
+            timedOut = true
+            done()
+          }, BASH_PIPE_DRAIN_MS)
           proc.once("close", done)
         })
+        // libuv runs the timers phase before the poll phase, so a timer that
+        // expired while the loop was blocked fires before already-queued
+        // exit/close events. Yield one loop turn so those callbacks can mark
+        // the dead process as exited instead of reporting it as alive.
+        if (timedOut) await new Promise<void>((resolve) => setImmediate(resolve))
         if (entry.status === "running") {
           if (!entry.exited)
             throw new Error(`Background shell "${entry.id}" did not exit after termination was requested.`)

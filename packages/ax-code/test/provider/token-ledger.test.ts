@@ -131,6 +131,20 @@ describe("SessionTokenLedger", () => {
     expect(breakdown.total).toBe(TokenEstimate.requestTokens({ system: [], messages }))
   })
 
+  test("invalidates an anchor when a rendered message is mutated in place", () => {
+    const ledger = new TokenLedger.SessionTokenLedger()
+    const message = userMessage("before")
+    ledger.recordAnchor(anchorInput({ messageIDs: ["user"], messages: [message] }))
+    message.content = "after".repeat(1_000)
+    const breakdown = ledger.current({
+      messageIDs: ["user"],
+      revision: "0",
+      tail: { system: [], messages: [message] },
+    })
+    expect(breakdown.measured).toBe(0)
+    expect(breakdown.total).toBe(TokenEstimate.requestTokens({ system: [], messages: [message] }))
+  })
+
   test("selects the newest anchor whose message IDs still prefix the request", () => {
     const ledger = new TokenLedger.SessionTokenLedger()
     ledger.recordAnchor(
@@ -407,6 +421,23 @@ describe("SessionTokenLedger", () => {
         toolSchemaHash: "t",
       })?.hashVerified,
     ).toBe(true)
+  })
+
+  test("distinct deep-equal message objects produce equal hashes", () => {
+    const original = userMessage("same shape")
+    const clone = userMessage("same shape")
+    expect(clone).not.toBe(original)
+    const first = new TokenLedger.SessionTokenLedger()
+    const second = new TokenLedger.SessionTokenLedger()
+    const a = first.recordAnchor(anchorInput({ messageIDs: ["m1"], messages: [original] }))
+    const b = second.recordAnchor(anchorInput({ messageIDs: ["m1"], messages: [clone] }))
+    // prefixFingerprint covers the ordered message hashes, so deep-equal
+    // objects must yield the same fingerprint.
+    expect(b!.prefixFingerprint).toBe(a!.prefixFingerprint)
+    // An anchor recorded from one object matches an equal distinct object.
+    expect(
+      second.findAnchor({ messages: [userMessage("same shape")], messageIDs: ["m1"], revision: "0" }),
+    ).toBeDefined()
   })
 })
 

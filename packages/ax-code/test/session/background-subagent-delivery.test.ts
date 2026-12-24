@@ -409,6 +409,45 @@ describe("background subagent result delivery", () => {
     })
   })
 
+  test("backs off the nested result poll while work stays pending", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    try {
+      const work = vi.spyOn(TaskQueue, "nestedSubagentWork").mockResolvedValue({ pending: true, settled: false })
+      const waiting = waitForNestedSubagentResults({ sessionID: "ses_backoff" as SessionID, timeoutMs: 10_000 })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(waiting).resolves.toBe("timeout")
+      const calls = work.mock.calls.length
+      // A fixed 50ms poll would make 201 calls over 10s; doubling to the cap
+      // keeps the SQLite work far lower.
+      expect(calls).toBeLessThan(100)
+      expect(calls).toBeGreaterThanOrEqual(5)
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  test("detects nested result completion within one max poll interval", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    try {
+      const callTimes: number[] = []
+      vi.spyOn(TaskQueue, "nestedSubagentWork").mockImplementation(async () => {
+        callTimes.push(Date.now())
+        return callTimes.length >= 8 ? { pending: false, settled: true } : { pending: true, settled: false }
+      })
+      const waiting = waitForNestedSubagentResults({ sessionID: "ses_backoff" as SessionID, timeoutMs: 10_000 })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(waiting).resolves.toBe("completed")
+      expect(callTimes.length).toBe(8)
+      const gaps = callTimes.slice(1).map((time, index) => time - callTimes[index])
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(500)
+      expect(gaps).toContain(500)
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
   test("recovery reuses stable handoff ids after persistence fails mid-flight", async () => {
     await using tmp = await tmpdir({ git: true })
 

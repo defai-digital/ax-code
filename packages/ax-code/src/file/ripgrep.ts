@@ -427,6 +427,14 @@ export namespace Ripgrep {
         }
       }
 
+      if (proc.outputTruncated) {
+        // Process.spawn forced EOF on the pipe after ripgrep exited, so paths
+        // still unread at that point were dropped.
+        log.warn("file list may be incomplete because the ripgrep output pipe was truncated", {
+          cwd: input.cwd,
+        })
+      }
+
       buffer += decoder.end()
       if (buffer && !(limit !== undefined && yielded >= limit)) yield buffer
       await proc.exited

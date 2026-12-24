@@ -4,6 +4,21 @@ import launch from "cross-spawn"
 import { Shell } from "../shell/shell"
 import { toErrorMessage } from "./error-message"
 
+// A container can leave a descendant holding the stdout/stderr pipe open after
+// the direct child exits. Poll at this interval to tell an open-but-idle pipe
+// apart from one that still has unread output for a slow consumer.
+const PIPE_DRAIN_INTERVAL_MS = 100
+// Upper bound on the post-exit drain so a continuously writing descendant or
+// very slow consumer cannot delay EOF forever.
+const PIPE_DRAIN_MAX_MS = 5_000
+
+function streamBytesRead(stream: Readable): number | undefined {
+  // Child stdio pipes are net.Sockets with a numeric `bytesRead`; other
+  // Readable implementations may not expose it, so read it defensively.
+  const value = (stream as unknown as { bytesRead?: unknown }).bytesRead
+  return typeof value === "number" ? value : undefined
+}
+
 export namespace Process {
   export type Stdio = "inherit" | "pipe" | "ignore" | number
   export type Shell = boolean
@@ -157,26 +172,72 @@ export namespace Process {
         // A short-lived caller must not exit while descendant cleanup is pending.
         void Promise.resolve(termination).then(() => resolve(timedOut ? 124 : aborted ? 1 : (code ?? (signal ? 1 : 0))))
         // Background children spawned by the command inherit the pipe FDs and
-        // keep them open, preventing stream EOF. Allow a bounded drain grace:
-        // a single setImmediate can run before pending pipe data or EOF under
-        // load, truncating output and making complete metrics look partial.
-        // After the grace, deliver a graceful EOF (push(null)) instead of
-        // destroy()ing: destroy truncates buffered output under backpressure and
-        // surfaces as ERR_STREAM_PREMATURE_CLOSE, while push(null) lets consumers
-        // read everything already buffered and then see a clean `end`. Unref the
-        // pipe handle so a descendant-held FD cannot keep the CLI alive.
-        const drainTimer = setTimeout(() => {
-          for (const stream of [
-            opts.stdout === "pipe" ? (proc as ChildProcess).stdout : null,
-            opts.stderr === "pipe" ? (proc as ChildProcess).stderr : null,
-          ]) {
-            if (stream && !stream.readableEnded && !stream.destroyed && !stream.closed) child.outputTruncated = true
-            stream?.push(null)
-            ;(stream as unknown as { unref?: () => void } | null)?.unref?.()
+        // keep them open, preventing stream EOF. Force a graceful EOF
+        // (push(null)) after the drain grace instead of destroy()ing: destroy
+        // truncates buffered output under backpressure and surfaces as
+        // ERR_STREAM_PREMATURE_CLOSE, while push(null) lets consumers read
+        // everything already buffered and then see a clean `end`. A slow
+        // consumer can still have unread bytes in the kernel pipe when the
+        // grace expires, so re-arm while a stream has data in flight and only
+        // force EOF once it has been idle for a full interval or the total cap
+        // is reached. Unref each pipe handle on forced EOF so a descendant-held
+        // FD cannot keep the CLI alive.
+        const streams: Readable[] = []
+        if (opts.stdout === "pipe" && proc.stdout) streams.push(proc.stdout)
+        if (opts.stderr === "pipe" && proc.stderr) streams.push(proc.stderr)
+        // Monotonic, so a wall-clock adjustment cannot stretch or cut the cap.
+        const drainStartedAt = performance.now()
+        const lastBytesRead = new Map<Readable, number | undefined>()
+        const doneStreams = new Set<Readable>()
+        for (const stream of streams) lastBytesRead.set(stream, streamBytesRead(stream))
+        let drainTimer: ReturnType<typeof setTimeout> | undefined
+        const forceEof = (stream: Readable) => {
+          // A descendant may still write to the inherited pipe after the forced
+          // EOF; without an error listener that ERR_STREAM_PUSH_AFTER_EOF would
+          // be an uncaught exception that crashes the parent process.
+          stream.on("error", () => {})
+          stream.push(null)
+          ;(stream as unknown as { unref?: () => void }).unref?.()
+        }
+        const scheduleDrain = () => {
+          drainTimer = setTimeout(() => {
+            // Timers run before the poll phase, where pipe reads land. Sample
+            // one loop turn later so bytes that became readable while the loop
+            // was busy count as data in flight instead of being cut off.
+            setImmediate(sampleDrain)
+          }, PIPE_DRAIN_INTERVAL_MS)
+          drainTimer.unref()
+        }
+        const sampleDrain = () => {
+          const elapsed = performance.now() - drainStartedAt
+          let pending = false
+          for (const stream of streams) {
+            if (doneStreams.has(stream)) continue
+            if (stream.readableEnded || stream.destroyed || stream.closed) {
+              doneStreams.add(stream)
+              continue
+            }
+            const bytesRead = streamBytesRead(stream)
+            const previous = lastBytesRead.get(stream)
+            const grew = typeof bytesRead === "number" && bytesRead > (typeof previous === "number" ? previous : 0)
+            if (typeof bytesRead === "number") lastBytesRead.set(stream, bytesRead)
+            // Reading readableLength does not switch the stream's mode, so a
+            // consumer's own listeners remain the only ones attached.
+            const inFlight = stream.readableLength > 0 || grew
+            if (inFlight && elapsed < PIPE_DRAIN_MAX_MS) {
+              pending = true
+              continue
+            }
+            child.outputTruncated = true
+            forceEof(stream)
+            doneStreams.add(stream)
           }
-        }, 100)
-        drainTimer.unref()
-        proc.once("close", () => clearTimeout(drainTimer))
+          if (pending) scheduleDrain()
+        }
+        scheduleDrain()
+        proc.once("close", () => {
+          if (drainTimer) clearTimeout(drainTimer)
+        })
       })
 
       proc.once("error", (error) => {

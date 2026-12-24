@@ -6,6 +6,7 @@ import type { ChildProcess } from "child_process"
 import { BackgroundShell } from "../../src/tool/bash-background"
 import { Shell } from "../../src/shell/shell"
 import { ProcessRegistry } from "../../src/runtime/process-registry"
+import { BASH_PIPE_DRAIN_MS } from "../../src/tool/bash-process-cleanup"
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -126,6 +127,38 @@ describe("BackgroundShell registry", () => {
       proc.emit("close", 0, null)
     }
     expect(BackgroundShell.get(info.id, sessionID)?.status).toBe("completed")
+  })
+
+  test("kill observes an exit delivered after the drain timer wins the race", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setImmediate"] })
+    vi.spyOn(ProcessRegistry, "register").mockResolvedValue(undefined)
+    vi.spyOn(ProcessRegistry, "unregister").mockResolvedValue(undefined)
+    const killTree = vi.spyOn(Shell, "killTree").mockResolvedValue(undefined)
+    const proc = Object.assign(fakeProc(), { pid: 123 })
+    const sessionID = "ses_bg_kill_drain_timeout"
+    const info = BackgroundShell.register({ sessionID, command: "noop", description: "fake", proc })
+
+    const kill = BackgroundShell.kill(info.id, sessionID)
+    // Let terminate reach the drain race and register its timer.
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+    // The timer wins; flush the microtasks that follow the timer callback so
+    // terminate reaches its post-timeout yield while the process events are
+    // still queued (delivered on the next loop turn, after the timer phase).
+    vi.advanceTimersByTime(BASH_PIPE_DRAIN_MS)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    Object.assign(proc, { exitCode: 0 })
+    proc.emit("exit", 0, null)
+    proc.emit("close", 0, null)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(await kill).toMatchObject({ status: "killed", exitCode: 0 })
+    expect(killTree).toHaveBeenCalledTimes(1)
   })
 
   test("session cleanup keeps shells that did not exit and still cleans up other shells", async () => {

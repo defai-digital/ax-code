@@ -1,11 +1,12 @@
 import path from "node:path"
-import ts from "typescript"
+import type ts from "typescript"
 import z from "zod"
 import { credentialLike } from "../util/credential-value"
 import * as WebMcpListing from "../mcp/webmcp-listing"
 import { isRecord } from "../util/record"
 import { BrowserScenario } from "./scenario"
 import { readLocalSource } from "./diagnostics"
+import { loadTypeScript } from "./typescript-lazy"
 
 export namespace BrowserInventory {
   export const SourceFiles = z
@@ -86,28 +87,29 @@ export namespace BrowserInventory {
     return changes
   }
 
-  function literal(node: ts.Expression, depth = 0): unknown {
+  // The compiler is a parameter because it is loaded on first use, not at module load.
+  function literal(compiler: typeof ts, node: ts.Expression, depth = 0): unknown {
     if (depth > 16) return undefined
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
-    if (ts.isNumericLiteral(node)) return Number(node.text)
+    if (compiler.isStringLiteral(node) || compiler.isNoSubstitutionTemplateLiteral(node)) return node.text
+    if (compiler.isNumericLiteral(node)) return Number(node.text)
     if (
-      ts.isPrefixUnaryExpression(node) &&
-      ts.isNumericLiteral(node.operand) &&
-      (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.PlusToken)
+      compiler.isPrefixUnaryExpression(node) &&
+      compiler.isNumericLiteral(node.operand) &&
+      (node.operator === compiler.SyntaxKind.MinusToken || node.operator === compiler.SyntaxKind.PlusToken)
     )
-      return node.operator === ts.SyntaxKind.MinusToken ? -Number(node.operand.text) : Number(node.operand.text)
-    if (node.kind === ts.SyntaxKind.TrueKeyword) return true
-    if (node.kind === ts.SyntaxKind.FalseKeyword) return false
-    if (node.kind === ts.SyntaxKind.NullKeyword) return null
-    if (ts.isArrayLiteralExpression(node)) {
-      const items = node.elements.map((item) => literal(item, depth + 1))
+      return node.operator === compiler.SyntaxKind.MinusToken ? -Number(node.operand.text) : Number(node.operand.text)
+    if (node.kind === compiler.SyntaxKind.TrueKeyword) return true
+    if (node.kind === compiler.SyntaxKind.FalseKeyword) return false
+    if (node.kind === compiler.SyntaxKind.NullKeyword) return null
+    if (compiler.isArrayLiteralExpression(node)) {
+      const items = node.elements.map((item) => literal(compiler, item, depth + 1))
       return items.some((item) => item === undefined) ? undefined : items
     }
-    if (ts.isObjectLiteralExpression(node)) {
+    if (compiler.isObjectLiteralExpression(node)) {
       const entries: Array<[string, unknown]> = []
       for (const item of node.properties) {
-        if (!ts.isPropertyAssignment(item) || ts.isComputedPropertyName(item.name)) return undefined
-        const value = literal(item.initializer, depth + 1)
+        if (!compiler.isPropertyAssignment(item) || compiler.isComputedPropertyName(item.name)) return undefined
+        const value = literal(compiler, item.initializer, depth + 1)
         if (value === undefined) return undefined
         entries.push([item.name.text, value])
       }
@@ -147,12 +149,14 @@ export namespace BrowserInventory {
           reason: "Only static quoted HTML form attributes inspected; scripts and dynamic templates require review",
         })
       } else {
-        const tree = ts.createSourceFile(
+        // Only script files need the compiler; HTML-only inventories never load it.
+        const compiler = await loadTypeScript()
+        const tree = compiler.createSourceFile(
           file,
           source.content,
-          ts.ScriptTarget.Latest,
+          compiler.ScriptTarget.Latest,
           true,
-          /\.[jt]sx$/i.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+          /\.[jt]sx$/i.test(file) ? compiler.ScriptKind.TSX : compiler.ScriptKind.TS,
         )
         // Parser recovery can produce plausible partial nodes; never present those as mappings.
         if ((tree as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length) {
@@ -161,31 +165,33 @@ export namespace BrowserInventory {
         }
         const visit = (node: ts.Node) => {
           if (
-            ts.isCallExpression(node) &&
-            ts.isPropertyAccessExpression(node.expression) &&
+            compiler.isCallExpression(node) &&
+            compiler.isPropertyAccessExpression(node.expression) &&
             node.expression.name.text === "registerTool"
           ) {
             const arg = node.arguments[0]
             const props: readonly ts.ObjectLiteralElementLike[] =
-              arg && ts.isObjectLiteralExpression(arg) ? arg.properties : []
+              arg && compiler.isObjectLiteralExpression(arg) ? arg.properties : []
             const property = (name: string) =>
               props.find(
                 (item): item is ts.PropertyAssignment =>
-                  ts.isPropertyAssignment(item) && !ts.isComputedPropertyName(item.name) && item.name.text === name,
+                  compiler.isPropertyAssignment(item) &&
+                  !compiler.isComputedPropertyName(item.name) &&
+                  item.name.text === name,
               )
             const name = property("name")
             const schema = property("inputSchema")
-            const value = name ? literal(name.initializer) : undefined
+            const value = name ? literal(compiler, name.initializer) : undefined
             candidates.push({
               file: source.file,
               line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1,
               name: typeof value === "string" ? value : undefined,
               kind: "imperative",
-              schema: schema ? literal(schema.initializer) : undefined,
+              schema: schema ? literal(compiler, schema.initializer) : undefined,
               sourceHash: source.hash,
             })
           }
-          ts.forEachChild(node, visit)
+          compiler.forEachChild(node, visit)
         }
         visit(tree)
       }

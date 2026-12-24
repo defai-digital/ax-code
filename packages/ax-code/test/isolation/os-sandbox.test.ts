@@ -1,10 +1,19 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { OsSandbox } from "../../src/isolation/os-sandbox"
 import { Isolation } from "../../src/isolation"
 import { tmpdir } from "../fixture/fixture"
 import fs from "fs"
 import os from "os"
 import path from "path"
+
+// Resolve binary lookups through a controllable spawnSync without running
+// `which`; every other child_process call delegates to the real implementation.
+const spawnSyncMock = vi.hoisted(() => vi.fn())
+vi.mock("child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("child_process")>()
+  spawnSyncMock.mockImplementation(actual.spawnSync as never)
+  return { ...actual, spawnSync: spawnSyncMock }
+})
 
 // Clear both before and after so tests asserting on the default backend/mode
 // are not skewed by AX_CODE_ISOLATION_MODE / _NETWORK inherited from the parent
@@ -118,6 +127,93 @@ describe("OsSandbox.probeAvailability", () => {
   test("windows is unavailable", () => {
     const avail = OsSandbox.probeAvailability("win32")
     expect(avail.available).toBe(false)
+  })
+})
+
+describe("OsSandbox binary lookup", () => {
+  beforeEach(() => {
+    spawnSyncMock.mockClear()
+  })
+  afterEach(() => {
+    OsSandbox.resetSandboxProbeCacheForTest()
+  })
+
+  test("rechecks a binary after it is removed", () => {
+    const existsSync = vi.spyOn(fs, "existsSync").mockReturnValueOnce(true).mockReturnValue(false)
+    try {
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "" } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 1, stdout: "" } as never)
+
+      expect(OsSandbox.probeAvailability("linux")).toMatchObject({ available: true, mechanism: "bubblewrap" })
+      expect(OsSandbox.probeAvailability("linux")).toMatchObject({ available: false, platform: "linux" })
+      expect(spawnSyncMock).toHaveBeenCalledTimes(2)
+      expect(spawnSyncMock).toHaveBeenLastCalledWith("which", ["bwrap"], { encoding: "utf8" })
+    } finally {
+      existsSync.mockRestore()
+    }
+  })
+
+  test("prefers a newly installed system binary over a PATH fallback", () => {
+    const fallback = "/opt/local/bin/bwrap"
+    const preferred = "/usr/bin/bwrap"
+    let preferredInstalled = false
+    const existsSync = vi.spyOn(fs, "existsSync").mockImplementation((candidate) => {
+      return candidate === fallback || (candidate === preferred && preferredInstalled)
+    })
+    try {
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: `${fallback}\n` } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "" } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "" } as never)
+      const first = OsSandbox.probeAvailability("linux")
+      expect(spawnSyncMock).toHaveBeenLastCalledWith(fallback, expect.any(Array), expect.any(Object))
+      preferredInstalled = true
+      const second = OsSandbox.probeAvailability("linux")
+
+      expect(first).toMatchObject({ available: true, mechanism: "bubblewrap" })
+      expect(second).toMatchObject({ available: true, mechanism: "bubblewrap" })
+      expect(spawnSyncMock).toHaveBeenCalledTimes(3)
+      expect(spawnSyncMock).toHaveBeenLastCalledWith(preferred, expect.any(Array), expect.any(Object))
+    } finally {
+      existsSync.mockRestore()
+    }
+  })
+
+  test("re-resolves a PATH fallback after it stops being executable", () => {
+    const firstPath = "/opt/a/bwrap"
+    const secondPath = "/opt/b/bwrap"
+    const existsSync = vi.spyOn(fs, "existsSync").mockReturnValue(false)
+    try {
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: `${firstPath}\n` } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "" } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: `${secondPath}\n` } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 0, stdout: "" } as never)
+
+      expect(OsSandbox.probeAvailability("linux")).toMatchObject({ available: true })
+      expect(spawnSyncMock).toHaveBeenLastCalledWith(firstPath, expect.any(Array), expect.any(Object))
+      expect(OsSandbox.probeAvailability("linux")).toMatchObject({ available: true })
+      expect(spawnSyncMock).toHaveBeenLastCalledWith(secondPath, expect.any(Array), expect.any(Object))
+      expect(spawnSyncMock).toHaveBeenCalledTimes(4)
+    } finally {
+      existsSync.mockRestore()
+    }
+  })
+
+  test("retries a missing binary lookup on the next call", () => {
+    const existsSync = vi.spyOn(fs, "existsSync").mockReturnValue(false)
+    try {
+      spawnSyncMock.mockReturnValueOnce({ status: 1, stdout: "" } as never)
+      spawnSyncMock.mockReturnValueOnce({ status: 1, stdout: "" } as never)
+
+      const first = OsSandbox.probeAvailability("linux")
+      const second = OsSandbox.probeAvailability("linux")
+
+      expect(first).toMatchObject({ available: false, platform: "linux" })
+      expect(second).toMatchObject({ available: false, platform: "linux" })
+      expect(spawnSyncMock).toHaveBeenCalledTimes(2)
+      expect(spawnSyncMock).toHaveBeenCalledWith("which", ["bwrap"], { encoding: "utf8" })
+    } finally {
+      existsSync.mockRestore()
+    }
   })
 })
 

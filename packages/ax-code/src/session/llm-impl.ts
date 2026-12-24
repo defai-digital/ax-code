@@ -777,7 +777,9 @@ export namespace LLM {
       providerID: input.model.providerID,
       agent: input.agent,
       localInference,
-      promptTokens: promptTokenEstimate ?? roughPromptTokens(input.system, input.messages),
+      // Thunk so providers that return early (local, CLI, env override) never
+      // pay to JSON.stringify the full history for a value they discard.
+      promptTokens: () => promptTokenEstimate ?? roughPromptTokens(input.system, input.messages),
     })
     const maxDurationMs = streamMaxDurationMs(input.model.providerID)
     const idleAbort = new AbortController()
@@ -1093,7 +1095,8 @@ export namespace LLM {
     providerID?: string
     agent?: { streamIdleTimeoutMs?: number }
     localInference?: boolean
-    promptTokens?: number
+    /** Lazy so early-returning routes skip the prompt-size stringify. */
+    promptTokens?: () => number
   }): number {
     const idle = streamIdleTimeoutMs(input.providerID, input.agent)
     const raw = process.env["AX_CODE_STREAM_FIRST_DATA_TIMEOUT_MS"]
@@ -1114,7 +1117,7 @@ export namespace LLM {
       (input.providerID !== undefined && isDedicatedPrivateGpuProviderID(input.providerID))
     )
       return idle
-    const tokens = input.promptTokens
+    const tokens = input.promptTokens?.()
     if (tokens === undefined || !Number.isFinite(tokens) || tokens < 0) return idle
     return Math.min(idle, FIRST_DATA_BASE_MS + Math.ceil(tokens * FIRST_DATA_MS_PER_PROMPT_TOKEN))
   }

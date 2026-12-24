@@ -105,7 +105,7 @@ import {
 } from "./last-input-view-model"
 import { RevertNotice } from "./revert-notice"
 import { TurnChangedFilesRow } from "./turn-changed-files-row"
-import { turnRowForAssistant } from "./turn-changed-files-view-model"
+import { turnRowsByAssistant, type TurnChangedFiles } from "./turn-changed-files-view-model"
 import { WorkModeNotice } from "@tui/component/work-mode-notice"
 import { IdleRecap } from "./idle-recap"
 import { revertState, hiddenMessageIDs, visibleParts } from "./revert"
@@ -210,6 +210,12 @@ export function Session() {
       .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   })
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
+  // One walk over the message list instead of a scan per assistant row, so an
+  // appended message no longer re-runs turnRowForAssistant for every row.
+  const turnRows = createMemo((): Map<string, TurnChangedFiles> => {
+    if (tuiConfig.timeline?.changed_files === false) return new Map()
+    return turnRowsByAssistant(messages())
+  })
   const [historyLoading, setHistoryLoading] = createSignal(false)
   const [historyError, setHistoryError] = createSignal("")
   const [earlierLoadingID, setEarlierLoadingID] = createSignal<string>()
@@ -1892,7 +1898,7 @@ export function Session() {
                             parts={sync.data.part[message.id] ?? []}
                           />
                           <Show when={tuiConfig.timeline?.changed_files !== false}>
-                            <Show when={turnRowForAssistant(messages(), message.id)}>
+                            <Show when={turnRows().get(message.id)}>
                               {(row) => (
                                 <TurnChangedFilesRow
                                   row={row()}

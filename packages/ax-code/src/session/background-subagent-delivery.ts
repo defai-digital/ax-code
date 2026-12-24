@@ -24,6 +24,10 @@ const log = Log.create({ service: "session.background-subagent-delivery" })
 // written without their evidence, so both the direct task path and the queued
 // executor wait here before their final turn.
 const NESTED_RESULT_POLL_MS = 50
+// Each pending poll runs several synchronous SQLite queries per child session,
+// so idle waits back off quickly while still detecting completion within one
+// capped interval.
+const NESTED_RESULT_POLL_MAX_MS = 500
 const nestedResultCollections = new Set<string>()
 
 /** Process-local guard while a direct task path collects its nested results. */
@@ -52,13 +56,15 @@ export async function waitForNestedSubagentResults(input: {
 }): Promise<"completed" | "timeout"> {
   if (input.signal?.aborted) throw abortError()
   const deadline = Date.now() + Math.max(0, input.timeoutMs)
+  let pollMs = NESTED_RESULT_POLL_MS
   for (;;) {
     if (input.signal?.aborted) throw abortError()
     const { pending } = await TaskQueue.nestedSubagentWork({ sessionID: input.sessionID })
     if (!pending) return "completed"
     const remaining = deadline - Date.now()
     if (remaining <= 0) return "timeout"
-    await sleep(Math.min(NESTED_RESULT_POLL_MS, remaining), { signal: input.signal })
+    await sleep(Math.min(pollMs, remaining), { signal: input.signal })
+    pollMs = Math.min(pollMs * 2, NESTED_RESULT_POLL_MAX_MS)
   }
 }
 

@@ -161,6 +161,8 @@ export function rowActivityItems(rows: { event_data: ReplayEvent; time_created: 
   return [...rows.map((row) => routeItem(row, agents)).filter((item) => !!item), ...agentControlActivityItems(rows)]
 }
 
+type ActivityCandidate = { kind: "tool"; time: number; part: Part } | { kind: "row"; time: number; item: Activity }
+
 export function activityItems(
   parts: Part[],
   rows: { event_data: ReplayEvent; time_created: number }[],
@@ -168,20 +170,32 @@ export function activityItems(
   limit?: number,
   rowItems: Activity[] = rowActivityItems(rows, agents),
 ) {
-  const all = [...parts.map(toolItem).filter((item) => !!item), ...rowItems]
-  if (limit === undefined) return all.toSorted((a, b) => (b.time ?? 0) - (a.time ?? 0))
+  if (limit === undefined) {
+    const all = [...parts.map(toolItem).filter((item) => !!item), ...rowItems]
+    return all.toSorted((a, b) => (b.time ?? 0) - (a.time ?? 0))
+  }
+  if (limit <= 0) return []
   // Bounded selection for callers that render only the newest few rows: the
-  // sidebar recomputes this on every tool-part event, so avoid sorting every
-  // part in the session. Inserting only before strictly smaller times keeps
-  // ties in production order, matching the stable full sort.
-  const top: Activity[] = []
-  for (const item of all) {
-    const time = item.time ?? 0
+  // sidebar recomputes this on every tool-part event, so pick the newest
+  // candidates by time BEFORE building their Activity (label redaction runs a
+  // dozen regexes per tool part) and only build the rows that can be returned.
+  // Inserting only before strictly smaller times keeps ties in production
+  // order, matching the stable full sort.
+  const top: ActivityCandidate[] = []
+  const consider = (candidate: ActivityCandidate) => {
     let index = top.length
-    while (index > 0 && (top[index - 1]!.time ?? 0) < time) index--
-    if (index >= limit) continue
-    top.splice(index, 0, item)
+    while (index > 0 && top[index - 1]!.time < candidate.time) index--
+    if (index >= limit) return
+    top.splice(index, 0, candidate)
     if (top.length > limit) top.pop()
   }
-  return top
+  for (const part of parts) {
+    if (part.type !== "tool") continue
+    const state = part.state as { time?: { start: number; end?: number } }
+    consider({ kind: "tool", time: state.time?.start ?? 0, part })
+  }
+  for (const item of rowItems) {
+    consider({ kind: "row", time: item.time ?? 0, item })
+  }
+  return top.map((candidate) => (candidate.kind === "tool" ? toolItem(candidate.part)! : candidate.item))
 }

@@ -64,16 +64,16 @@ describe("sidebar activity recent-rows equivalence", () => {
   })
 })
 
-describe("sidebar activity bounded selection", () => {
-  function timedToolPart(id: string, start: number | undefined): Part {
-    return {
-      id,
-      type: "tool",
-      tool: "read",
-      state: { status: "completed", time: start === undefined ? undefined : { start } },
-    } as unknown as Part
-  }
+function timedToolPart(id: string, start: number | undefined): Part {
+  return {
+    id,
+    type: "tool",
+    tool: "read",
+    state: { status: "completed", time: start === undefined ? undefined : { start } },
+  } as unknown as Part
+}
 
+describe("sidebar activity bounded selection", () => {
   test("limit selects the same newest items as sorting everything, ties included", () => {
     const rows = Array.from({ length: 60 }, (_, i) => routeRow(`m${i}`, Math.floor(i / 4) + 1))
     const parts = [
@@ -88,6 +88,31 @@ describe("sidebar activity bounded selection", () => {
     }
     expect(activityItems([], [], [], 10)).toEqual([])
     expect(activityItems(parts, [], [], 10)).toEqual(activityItems(parts, [], []).slice(0, 10))
+  })
+})
+
+describe("sidebar activity limited-selection equivalence", () => {
+  test("limited result equals the full-sort slice for generated parts, ties, missing times and rows", () => {
+    const rows = Array.from({ length: 80 }, (_, i) => routeRow(`m${i}`, Math.floor(i / 3) % 9))
+    const parts: Part[] = []
+    for (let i = 0; i < 240; i++) {
+      if (i % 19 === 0) {
+        parts.push({ id: `text-${i}`, type: "text", text: "ignored" } as unknown as Part)
+      } else if (i % 11 === 0) {
+        parts.push(timedToolPart(`p${i}`, undefined))
+      } else {
+        parts.push(timedToolPart(`p${i}`, Math.floor(i / 4) % 10))
+      }
+    }
+    const full = activityItems(parts, rows, [])
+    expect(full.length).toBeGreaterThan(50)
+    for (const limit of [0, 1, 2, 7, 10, 25, 100, 500]) {
+      expect(activityItems(parts, rows, [], limit)).toEqual(full.slice(0, limit))
+    }
+    const rowItems = rowActivityItems(rows, [])
+    for (const limit of [1, 7, 25]) {
+      expect(activityItems(parts, rows, [], limit, rowItems)).toEqual(full.slice(0, limit))
+    }
   })
 })
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { isNetworkFilesystem } from "../../src/storage/network-fs"
@@ -8,6 +8,27 @@ import {
   resolveSqliteJournalMode,
   resolveSqliteSynchronous,
 } from "../../src/storage/policy"
+
+const mountSpawn = vi.hoisted(() => ({
+  command: "mount",
+  output: undefined as string | undefined,
+  fail: false,
+}))
+
+// The default reader reaches `mount` through execFileSync, which Node does not
+// let vi.spyOn replace. Wrap it instead: a test that supplies a table or a
+// failure short-circuits the spawn, everything else reaches the real binary.
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>()
+  return {
+    ...actual,
+    execFileSync: vi.fn((...args: Parameters<typeof actual.execFileSync>) => {
+      if (args[0] !== mountSpawn.command) return actual.execFileSync(...args)
+      if (mountSpawn.fail) throw new Error("spawn mount ETIMEDOUT")
+      return mountSpawn.output === undefined ? actual.execFileSync(...args) : mountSpawn.output
+    }),
+  }
+})
 
 // Linux statfs magic numbers (see network-fs.ts for the full set).
 const NFS = 0x6969
@@ -167,6 +188,36 @@ describe("isNetworkFilesystem (darwin)", () => {
         },
       }),
     ).toBe(false)
+  })
+})
+
+describe("default mount table reader", () => {
+  const share = "/Volumes/share/ax-code/ax-code.db"
+
+  afterEach(() => {
+    mountSpawn.output = undefined
+    mountSpawn.fail = false
+  })
+
+  test("notices a mount added between checks", async () => {
+    vi.resetModules()
+    const fresh = await import("../../src/storage/network-fs")
+    mountSpawn.output = DARWIN_LOCAL_ROOT
+    expect(fresh.isNetworkFilesystem(share, { platform: "darwin" })).toBe(false)
+    mountSpawn.output = [DARWIN_LOCAL_ROOT, DARWIN_SMB].join("\n")
+    expect(fresh.isNetworkFilesystem(share, { platform: "darwin" })).toBe(true)
+  })
+
+  test("retries a failed or empty probe", async () => {
+    vi.resetModules()
+    const fresh = await import("../../src/storage/network-fs")
+    mountSpawn.fail = true
+    expect(fresh.isNetworkFilesystem(share, { platform: "darwin" })).toBe(false)
+    mountSpawn.fail = false
+    mountSpawn.output = "complete garbage with no mount lines"
+    expect(fresh.isNetworkFilesystem(share, { platform: "darwin" })).toBe(false)
+    mountSpawn.output = [DARWIN_LOCAL_ROOT, DARWIN_SMB].join("\n")
+    expect(fresh.isNetworkFilesystem(share, { platform: "darwin" })).toBe(true)
   })
 })
 

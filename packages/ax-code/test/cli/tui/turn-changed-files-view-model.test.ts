@@ -5,8 +5,10 @@ import {
   resolveTurnChangedFiles,
   turnChangedFiles,
   turnRowForAssistant,
+  turnRowsByAssistant,
   turnSnapshotRange,
   type TurnFileDiff,
+  type TurnMessage,
   type TurnPart,
 } from "../../../src/cli/tui/routes/session/turn-changed-files-view-model"
 
@@ -132,4 +134,121 @@ describe("turnRowForAssistant", () => {
   test("ignores an assistant boolean summary and malformed diff payloads", () => {
     expect(turnRowForAssistant([{ id: "u1", role: "user", summary: { diffs: "oops" } }, step2], "a2")).toBeUndefined()
   })
+})
+
+describe("turnRowsByAssistant", () => {
+  const userWithDiffs = (id: string): TurnMessage => ({
+    id,
+    role: "user",
+    summary: { diffs: [{ file: `${id}.ts`, additions: 2, deletions: 1 }] },
+  })
+  const userWithoutDiffs = (id: string): TurnMessage => ({ id, role: "user", summary: { diffs: [] } })
+  const userWithoutSummary = (id: string): TurnMessage => ({ id, role: "user" })
+  const assistant = (id: string, parentID: string | undefined, completed: number | undefined): TurnMessage => ({
+    id,
+    role: "assistant",
+    ...(parentID === undefined ? {} : { parentID }),
+    time: completed === undefined ? {} : { completed },
+  })
+
+  const generated: TurnMessage[] = []
+  for (let turn = 0; turn < 40; turn++) {
+    const userID = `g${turn}`
+    if (turn % 5 === 0) generated.push(userWithoutDiffs(userID))
+    else if (turn % 5 === 1) generated.push(userWithoutSummary(userID))
+    else generated.push(userWithDiffs(userID))
+    for (let step = 0; step < turn % 4; step++) {
+      const completed = (turn + step) % 3 === 0 ? undefined : turn * 10 + step
+      generated.push(assistant(`g${turn}a${step}`, turn % 9 === 0 && step === 0 ? undefined : userID, completed))
+    }
+    if (turn % 3 === 0) generated.push(assistant(`g${turn}orphan`, undefined, turn))
+  }
+
+  const lists: Array<{ name: string; list: TurnMessage[] }> = [
+    { name: "empty list", list: [] },
+    {
+      name: "multi-step turns",
+      list: [
+        userWithDiffs("u1"),
+        assistant("a1", "u1", 1),
+        assistant("a2", "u1", 2),
+        userWithDiffs("u2"),
+        assistant("a3", "u2", 3),
+        assistant("a4", "u2", 4),
+      ],
+    },
+    {
+      name: "unfinished last step",
+      list: [userWithDiffs("u1"), assistant("a1", "u1", 1), assistant("a2", "u1", undefined)],
+    },
+    {
+      name: "unfinished middle step followed by a completed last step",
+      list: [userWithDiffs("u1"), assistant("a1", "u1", 1), assistant("a2", "u1", undefined), assistant("a3", "u1", 3)],
+    },
+    {
+      name: "turn without diffs",
+      list: [userWithoutDiffs("u1"), assistant("a1", "u1", 1), userWithoutSummary("u2"), assistant("a2", "u2", 2)],
+    },
+    {
+      name: "assistant without parentID",
+      list: [userWithDiffs("u1"), assistant("orphan", undefined, 1), assistant("a1", "u1", 2)],
+    },
+    {
+      name: "assistant referencing a missing user",
+      list: [assistant("a1", "missing", 1)],
+    },
+    {
+      name: "malformed diff payloads",
+      list: [
+        { id: "u1", role: "user", summary: { diffs: "oops" } },
+        assistant("a1", "u1", 1),
+        { id: "u2", role: "user", summary: true },
+        assistant("a2", "u2", 2),
+      ],
+    },
+    {
+      name: "duplicate-parent interleaving",
+      list: [
+        userWithDiffs("u1"),
+        assistant("a1", "u1", 1),
+        userWithDiffs("u2"),
+        assistant("a2", "u2", 2),
+        assistant("a3", "u1", 3),
+        assistant("a4", "u2", 4),
+      ],
+    },
+    {
+      name: "interleaved turns where the last step of one turn is unfinished",
+      list: [
+        userWithDiffs("u1"),
+        assistant("a1", "u1", 1),
+        userWithDiffs("u2"),
+        assistant("a2", "u2", 2),
+        assistant("a3", "u1", undefined),
+        assistant("a4", "u2", 4),
+      ],
+    },
+    {
+      name: "duplicate assistant ids share the first-match semantics",
+      list: [userWithDiffs("u1"), assistant("dup", "u1", 1), assistant("dup", "u1", 2)],
+    },
+    {
+      name: "assistant id colliding with a user id",
+      list: [userWithDiffs("x"), assistant("x", "x", 1)],
+    },
+    { name: "generated interleaved turns", list: generated },
+  ]
+
+  for (const { name, list } of lists) {
+    test(`matches turnRowForAssistant for every message id: ${name}`, () => {
+      const rows = turnRowsByAssistant(list)
+      for (const message of list) {
+        expect(rows.get(message.id)).toEqual(turnRowForAssistant(list, message.id))
+      }
+      for (const [id, row] of rows) {
+        expect(row).toBeDefined()
+        expect(row).toEqual(turnRowForAssistant(list, id))
+      }
+    })
+  }
 })

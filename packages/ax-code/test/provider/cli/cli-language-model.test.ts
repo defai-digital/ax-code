@@ -101,6 +101,33 @@ function successfulChild(output = '{"type":"result","result":"ok"}\n') {
   } as any
 }
 
+/** Writes each chunk as its own stdout data event, then exits successfully. */
+function chunkedChild(chunks: string[]) {
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  const exited = (async () => {
+    // Let doStream attach its stdout listeners before the first write.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    for (const chunk of chunks) {
+      await new Promise<void>((resolve) => stdout.write(chunk, () => resolve()))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    stdout.end()
+    stderr.end()
+    return 0
+  })()
+  return {
+    stdout,
+    stderr,
+    exited,
+    exitCode: null,
+    signalCode: null,
+    kill: () => true,
+    pid: 321,
+    stdin: null,
+  } as any
+}
+
 describe("CliLanguageModel", () => {
   const originalAutonomous = process.env.AX_CODE_AUTONOMOUS
 
@@ -265,6 +292,83 @@ describe("CliLanguageModel", () => {
             if (value.type === "text-delta") text += value.delta
           }
           expect(text).toBe("Hello world")
+        },
+      })
+    } finally {
+      spawn.mockRestore()
+    }
+  })
+
+  test("doStream produces identical deltas when a long JSONL line is split across many chunks", async () => {
+    await using tmp = await tmpdir()
+    const longText = "x".repeat(32_768)
+    const payload =
+      JSON.stringify({ type: "content_block_delta", delta: { text: longText } }) +
+      "\n" +
+      '{"type":"content_block_delta","delta":{"text":"done"}}\n'
+    const chunks: string[] = []
+    for (let offset = 0; offset < payload.length; offset += 512) chunks.push(payload.slice(offset, offset + 512))
+    expect(chunks.length).toBeGreaterThan(50)
+
+    const readDeltas = async (model: CliLanguageModel) => {
+      const { stream } = await model.doStream({
+        prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      })
+      const deltas: string[] = []
+      const reader = stream.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value.type === "text-delta") deltas.push(value.delta)
+      }
+      return deltas
+    }
+
+    const spawn = vi.spyOn(Process, "spawn")
+    try {
+      await Instance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          spawn.mockImplementation(() => successfulChild(payload))
+          const single = await readDeltas(makeModel({ parser: claudeCodeParser }))
+          spawn.mockImplementation(() => chunkedChild(chunks))
+          const split = await readDeltas(makeModel({ parser: claudeCodeParser }))
+          expect(single).toEqual([longText, "done"])
+          expect(split).toEqual(single)
+        },
+      })
+    } finally {
+      spawn.mockRestore()
+    }
+  })
+
+  test("doStream parses a final JSONL line with no trailing newline", async () => {
+    await using tmp = await tmpdir()
+    // The final line is split across chunks and never newline-terminated; it
+    // must still be parsed from the joined remainder on stdout end.
+    const chunks = [
+      '{"type":"content_block_delta","delta":{"text":"part1"}}\n',
+      '{"type":"content_block_delta","delta":{"text":"pa',
+      'rt2"}}',
+    ]
+    const spawn = vi.spyOn(Process, "spawn").mockImplementation(() => chunkedChild(chunks))
+
+    try {
+      await Instance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const model = makeModel({ parser: claudeCodeParser })
+          const { stream } = await model.doStream({
+            prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+          })
+          let text = ""
+          const reader = stream.getReader()
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value.type === "text-delta") text += value.delta
+          }
+          expect(text).toBe("part1part2")
         },
       })
     } finally {

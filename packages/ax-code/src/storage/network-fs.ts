@@ -37,6 +37,7 @@ const DARWIN_AUTOMOUNT_TYPES = new Set(["autofs", "nullfs"])
 const MOUNT_TIMEOUT_MS = 2_000
 // Ancestor-walk guard for deeply nested paths (and pathological loops).
 const STATFS_MAX_ANCESTORS = 64
+type MountEntry = { mountPoint: string; network: boolean }
 
 /**
  * Pure platform-aware network filesystem detection. Every probe is
@@ -86,10 +87,10 @@ function isNetworkDarwin(target: string, deps: NetworkFilesystemDeps): boolean {
     .some((candidate) => darwinMountIsNetwork(candidate as string, entries))
 }
 
-function darwinMountIsNetwork(candidate: string, entries: { mountPoint: string; network: boolean }[]): boolean {
+function darwinMountIsNetwork(candidate: string, entries: MountEntry[]): boolean {
   // Longest matching mount point wins (a nested smbfs mount under a local
   // volume must not be answered by the local `/` entry).
-  let match: { mountPoint: string; network: boolean } | undefined
+  let match: MountEntry | undefined
   for (const entry of entries) {
     if (!isMountPointPrefix(candidate, entry.mountPoint)) continue
     if (!match || entry.mountPoint.length > match.mountPoint.length) match = entry
@@ -126,8 +127,8 @@ function readMountTableDefault(): string {
 // filesystem type is the first parenthesised option; local mounts carry the
 // `local` flag. Node's statfs does not expose macOS MNT_LOCAL, so the mount
 // table is the only pure-Node source.
-function parseDarwinMounts(output: string): { mountPoint: string; network: boolean }[] {
-  const entries: { mountPoint: string; network: boolean }[] = []
+function parseDarwinMounts(output: string): MountEntry[] {
+  const entries: MountEntry[] = []
   for (const line of output.split("\n")) {
     const match = /^(.+?) on (.+?) \((.+)\)\s*$/.exec(line)
     if (!match) continue

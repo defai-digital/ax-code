@@ -1,7 +1,8 @@
 import z from "zod"
-import ts from "typescript"
+import type ts from "typescript"
 import { isRecord } from "../util/record"
 import { BrowserInventory } from "./inventory"
+import { loadTypeScript } from "./typescript-lazy"
 
 export namespace BrowserAuthoring {
   export const Parameters = z
@@ -22,24 +23,26 @@ export namespace BrowserAuthoring {
     .strict()
   export type Input = z.infer<typeof Parameters>
 
-  export function hasExport(content: string, name: string) {
-    const tree = ts.createSourceFile("app.ts", content, ts.ScriptTarget.Latest, true)
+  // Async because the compiler is loaded on first use rather than at module load.
+  export async function hasExport(content: string, name: string): Promise<boolean> {
+    const compiler = await loadTypeScript()
+    const tree = compiler.createSourceFile("app.ts", content, compiler.ScriptTarget.Latest, true)
     if ((tree as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length) return false
     return tree.statements.some((statement) => {
       if (
-        !ts.canHaveModifiers(statement) ||
-        !ts.getModifiers(statement)?.some((item) => item.kind === ts.SyntaxKind.ExportKeyword)
+        !compiler.canHaveModifiers(statement) ||
+        !compiler.getModifiers(statement)?.some((item) => item.kind === compiler.SyntaxKind.ExportKeyword)
       )
         return false
-      if (ts.isFunctionDeclaration(statement)) return statement.name?.text === name
+      if (compiler.isFunctionDeclaration(statement)) return statement.name?.text === name
       return (
-        ts.isVariableStatement(statement) &&
+        compiler.isVariableStatement(statement) &&
         statement.declarationList.declarations.some(
           (item) =>
-            ts.isIdentifier(item.name) &&
+            compiler.isIdentifier(item.name) &&
             item.name.text === name &&
             item.initializer &&
-            (ts.isArrowFunction(item.initializer) || ts.isFunctionExpression(item.initializer)),
+            (compiler.isArrowFunction(item.initializer) || compiler.isFunctionExpression(item.initializer)),
         )
       )
     })

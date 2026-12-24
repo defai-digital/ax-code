@@ -4527,27 +4527,47 @@ describe("session.llm.streamIdleWatchdog", () => {
     const prev = keys.map((key) => process.env[key])
     try {
       for (const key of keys) delete process.env[key]
+      let promptReads = 0
+      const promptTokensFor = (value: number) => () => {
+        promptReads += 1
+        return value
+      }
       const hosted = (promptTokens?: number) =>
-        LLM.streamFirstDataTimeoutMs({ providerID: "defai-01-ax-trust-com", promptTokens })
+        LLM.streamFirstDataTimeoutMs({
+          providerID: "defai-01-ax-trust-com",
+          promptTokens: promptTokens === undefined ? undefined : promptTokensFor(promptTokens),
+        })
       expect(hosted(0)).toBe(60_000)
       expect(hosted(120_000)).toBe(120_000)
       // Large prompts keep the full idle window.
       expect(hosted(1_000_000)).toBe(300_000)
       expect(hosted(undefined)).toBe(300_000)
-      // Local, private-GPU, AX Engine and CLI routes keep their full windows.
-      expect(LLM.streamFirstDataTimeoutMs({ providerID: "lmstudio", localInference: true, promptTokens: 0 })).toBe(
-        300_000,
-      )
-      expect(LLM.streamFirstDataTimeoutMs({ providerID: "ax-engine", promptTokens: 0 })).toBe(900_000)
-      expect(LLM.streamFirstDataTimeoutMs({ providerID: "codex-cli", promptTokens: 0 })).toBe(900_000)
+      expect(promptReads).toBe(3)
+      // Local, private-GPU, AX Engine and CLI routes keep their full windows
+      // and must never evaluate the prompt-token thunk.
+      expect(
+        LLM.streamFirstDataTimeoutMs({
+          providerID: "lmstudio",
+          localInference: true,
+          promptTokens: promptTokensFor(0),
+        }),
+      ).toBe(300_000)
+      expect(LLM.streamFirstDataTimeoutMs({ providerID: "ax-engine", promptTokens: promptTokensFor(0) })).toBe(900_000)
+      expect(LLM.streamFirstDataTimeoutMs({ providerID: "codex-cli", promptTokens: promptTokensFor(0) })).toBe(900_000)
       // An explicit idle window applies to both phases.
       expect(
-        LLM.streamFirstDataTimeoutMs({ providerID: "zai", agent: { streamIdleTimeoutMs: 45_000 }, promptTokens: 0 }),
+        LLM.streamFirstDataTimeoutMs({
+          providerID: "zai",
+          agent: { streamIdleTimeoutMs: 45_000 },
+          promptTokens: promptTokensFor(0),
+        }),
       ).toBe(45_000)
+      expect(promptReads).toBe(3)
       process.env["AX_CODE_STREAM_IDLE_TIMEOUT_MS"] = "400000"
       expect(hosted(0)).toBe(400_000)
       process.env["AX_CODE_STREAM_FIRST_DATA_TIMEOUT_MS"] = "7000"
       expect(hosted(500_000)).toBe(7_000)
+      expect(promptReads).toBe(3)
     } finally {
       keys.forEach((key, index) => {
         if (prev[index] === undefined) delete process.env[key]

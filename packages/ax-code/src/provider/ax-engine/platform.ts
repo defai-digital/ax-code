@@ -116,16 +116,51 @@ async function probeSystemProfilerChip() {
   return text?.match(/^\s*Chip:\s*(.+?)\s*$/m)?.[1]
 }
 
+type PlatformProbe = { macosVersion: string | undefined; chip: string | undefined }
+
+// sw_vers and sysctl are subprocesses (~7 ms) that every provider-state init
+// awaits, yet their answers cannot change while the process runs. The probe
+// promise is shared so repeated and concurrent callers spawn the pair once.
+let platformProbe: Promise<PlatformProbe> | undefined
+
+async function probePlatformUncached(): Promise<PlatformProbe> {
+  if (process.platform !== "darwin") return { macosVersion: undefined, chip: undefined }
+  const [macosVersion, chip] = await Promise.all([
+    probeText(["sw_vers", "-productVersion"]),
+    probeText(["sysctl", "-n", "machdep.cpu.brand_string"]).then((value) => value || probeSystemProfilerChip()),
+  ])
+  return { macosVersion, chip }
+}
+
+function probePlatform(): Promise<PlatformProbe> {
+  if (platformProbe) return platformProbe
+  // The probes swallow timeouts and spawn failures and resolve with undefined
+  // fields, so only a complete answer is kept: a probe that timed out under
+  // startup load must not mark the host unsupported for the whole process.
+  const pending: Promise<PlatformProbe> = probePlatformUncached().then(
+    (result) => {
+      const incomplete = process.platform === "darwin" && (!result.macosVersion || !result.chip)
+      if (incomplete && platformProbe === pending) platformProbe = undefined
+      return result
+    },
+    (error: unknown) => {
+      if (platformProbe === pending) platformProbe = undefined
+      throw error
+    },
+  )
+  platformProbe = pending
+  return pending
+}
+
+/** Test-only: forget the memoized platform probe so the next check spawns again. */
+export function resetPlatformProbeCacheForTests(): void {
+  platformProbe = undefined
+}
+
 export async function getPlatformEligibility(): Promise<AxEnginePlatformEligibility> {
   const platform = process.platform
   const arch = process.arch
-  const [macosVersion, chip] =
-    platform === "darwin"
-      ? await Promise.all([
-          probeText(["sw_vers", "-productVersion"]),
-          probeText(["sysctl", "-n", "machdep.cpu.brand_string"]).then((value) => value || probeSystemProfilerChip()),
-        ])
-      : [undefined, undefined]
+  const { macosVersion, chip } = await probePlatform()
 
   try {
     return evaluatePlatformEligibility({

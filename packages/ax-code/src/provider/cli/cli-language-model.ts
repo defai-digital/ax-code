@@ -33,6 +33,8 @@ import { cliIsolationArgs, resolveCliIsolationMode, type CliIsolationArgs } from
 
 const log = Log.create({ service: "provider.cli-language-model" })
 
+const noop = () => {}
+
 const REJECTED_OPTIONAL_ARGS = new Map<string, Set<string>>()
 const NO_REJECTED_OPTIONAL_ARGS: ReadonlySet<string> = new Set()
 
@@ -829,13 +831,24 @@ export class CliLanguageModel implements LanguageModelV3 {
           cleanedUp = true
           if (proc.stdout) {
             if (onStdoutData) proc.stdout.off("data", onStdoutData)
-            if (onStdoutError) proc.stdout.off("error", onStdoutError)
+            if (onStdoutError) {
+              proc.stdout.off("error", onStdoutError)
+              // Keep a listener for the stream lifetime. A destroyed pipe can
+              // emit a late error during the kill/reaper window; without one
+              // Node raises it as an uncaught EventEmitter "error" event.
+              proc.stdout.on("error", noop)
+            }
             if (onStdoutEnd) proc.stdout.off("end", onStdoutEnd)
             if (onStdoutEnd) proc.stdout.off("close", onStdoutEnd)
           }
           if (proc.stderr) {
             if (onStderrData) proc.stderr.off("data", onStderrData)
-            if (onStderrError) proc.stderr.off("error", onStderrError)
+            if (onStderrError) {
+              proc.stderr.off("error", onStderrError)
+              // Same guard as stdout: the pipe may emit a late error after
+              // cleanup while the child is being reaped.
+              proc.stderr.on("error", noop)
+            }
             if (onStderrEnd) proc.stderr.off("end", onStderrEnd)
             if (onStderrEnd) proc.stderr.off("close", onStderrEnd)
           }
@@ -880,7 +893,12 @@ export class CliLanguageModel implements LanguageModelV3 {
           safeClose()
         }
 
-        let remainder = ""
+        // Incomplete trailing line kept as chunks so a huge single line (claude-
+        // code tool results can include base64 images) is not re-scanned on
+        // every stdout chunk; join only when a newline actually arrives or the
+        // stream flushes.
+        let remainderChunks: string[] = []
+        const remainderText = () => remainderChunks.join("")
         let emitted = false
         // Tracks whether any structured JSONL event has been seen on this
         // stream. Plain-text CLIs (e.g. `grok -p`) never emit one; for them
@@ -931,9 +949,14 @@ export class CliLanguageModel implements LanguageModelV3 {
         const processStdoutText = (textChunk: string) => {
           if (!textChunk || closed()) return
           raw.push(textChunk)
-          const text = remainder + textChunk
+          if (!textChunk.includes("\n")) {
+            remainderChunks.push(textChunk)
+            return
+          }
+          const text = remainderText() + textChunk
           const lines = text.split("\n")
-          remainder = lines.pop() ?? ""
+          const tail = lines.pop() ?? ""
+          remainderChunks = tail ? [tail] : []
           for (const line of lines) {
             if (!line.trim()) {
               // Blank line: a paragraph break for plain-text CLIs, noise for
@@ -963,6 +986,7 @@ export class CliLanguageModel implements LanguageModelV3 {
 
         const flushOutput = () => {
           processStdoutText(stdoutDecoder.end())
+          const remainder = remainderText()
           if (remainder.trim()) {
             const delta = safeParse(remainder)
             if (delta) {
@@ -985,8 +1009,8 @@ export class CliLanguageModel implements LanguageModelV3 {
           }
         }
         const flushTerminalRemainder = () => {
-          const tail = remainder
-          remainder = ""
+          const tail = remainderText()
+          remainderChunks = []
           if (!tail.trim()) return
           const delta = safeParse(tail)
           if (delta) emitDelta(delta)
@@ -1090,7 +1114,7 @@ export class CliLanguageModel implements LanguageModelV3 {
             cleanupListeners()
             cleanedUp = false
             clearTimeout(timer)
-            remainder = ""
+            remainderChunks = []
             emitted = false
             sawStructuredEvent = false
             stdoutEnded = false

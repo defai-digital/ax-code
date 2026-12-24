@@ -279,6 +279,15 @@ export function truncateBashMetadata(input: string, maxBytes: number): string {
  * the useful window and never a byte-identical duplicate publish.
  */
 export function tailBashMetadata(input: string, maxBytes: number): string {
+  // UTF-8 byte length is never smaller than the UTF-16 length, so a string
+  // longer than maxBytes code units is certainly over the byte cap. Encoding
+  // only a bounded suffix keeps the work proportional to the tail instead of
+  // scanning a multi-megabyte buffer; the extra code unit ensures a slice that
+  // starts on a lone low surrogate still leaves the full maxBytes-byte window
+  // intact (that surrogate encodes to 3 bytes and stays outside the window).
+  if (input.length > maxBytes) {
+    return "...\n\n" + truncateUtf8FromEnd(input.slice(-(maxBytes + 1)), maxBytes)
+  }
   if (Buffer.byteLength(input, "utf8") <= maxBytes) return input
   return "...\n\n" + truncateUtf8FromEnd(input, maxBytes)
 }

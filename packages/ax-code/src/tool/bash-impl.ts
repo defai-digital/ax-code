@@ -1908,6 +1908,9 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
         const METADATA_PUBLISH_INTERVAL_MS = 100
         let lastPublishedSnapshot: string | undefined
         let lastPublishedAt = 0
+        // Once the hard cap is crossed `output` stops changing, so its tail
+        // snapshot is computed once and reused instead of re-encoded every tick.
+        let frozenSnapshot: string | undefined
 
         const stdoutDecoder = new StringDecoder("utf8")
         const stderrDecoder = new StringDecoder("utf8")
@@ -1929,11 +1932,25 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
           // published snapshots are unchanged.
           const now = Date.now()
           if (now - lastPublishedAt < METADATA_PUBLISH_INTERVAL_MS) return
-          const outputMetadataBytes = Buffer.byteLength(output, "utf8")
           // Past the cap the transcript's live window needs the newest lines,
           // and the head would be a frozen duplicate: publish the tail.
-          const snapshot =
-            outputMetadataBytes > MAX_METADATA_LENGTH ? tailBashMetadata(output, MAX_METADATA_LENGTH) : output
+          let snapshot: string
+          if (truncated) {
+            // The truncation tick itself appends the marker above before this
+            // point, so the frozen snapshot captures the final output; a tick
+            // that skipped publishing here still publishes it on the next one.
+            frozenSnapshot ??= tailBashMetadata(output, MAX_METADATA_LENGTH)
+            snapshot = frozenSnapshot
+          } else if (output.length > MAX_METADATA_LENGTH) {
+            // UTF-8 byte length is never below the UTF-16 length, so measuring
+            // the whole string is unnecessary once it exceeds the cap in units.
+            snapshot = tailBashMetadata(output, MAX_METADATA_LENGTH)
+          } else {
+            snapshot =
+              Buffer.byteLength(output, "utf8") > MAX_METADATA_LENGTH
+                ? tailBashMetadata(output, MAX_METADATA_LENGTH)
+                : output
+          }
           if (snapshot === lastPublishedSnapshot) return
           publishMetadata(snapshot)
           lastPublishedSnapshot = snapshot

@@ -406,6 +406,7 @@ export namespace Rpc {
   // 60s matches the TUI's typical request envelope and is generous
   // enough for any legitimate intra-process RPC. See BUG-77.
   const RPC_TIMEOUT_MS = 60_000
+  const MAX_TIMER_DELAY_MS = 2_147_483_647
 
   type PendingEntry = {
     resolve: (value: any) => void
@@ -495,11 +496,17 @@ export namespace Rpc {
       call<Method extends keyof T>(
         method: Method,
         input: Parameters<T[Method]>[0],
-        options?: { signal?: AbortSignal },
+        options?: { signal?: AbortSignal; timeoutMs?: number },
       ): Promise<ReturnType<T[Method]>> {
         const signal = options?.signal
         if (signal?.aborted) return Promise.reject(signal.reason)
         if (wireClosed) return Promise.reject(wireClosedError())
+        // Per-call overrides let long model routes outlive the 60s control-plane deadline.
+        const requestedTimeoutMs = options?.timeoutMs
+        const timeoutMs =
+          typeof requestedTimeoutMs === "number" && Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
+            ? requestedTimeoutMs
+            : RPC_TIMEOUT_MS
         const requestId = id
         id = id >= ID_WRAP ? 0 : id + 1
         return new Promise((resolve, reject) => {
@@ -512,16 +519,25 @@ export namespace Rpc {
             reject(signal?.reason)
             if (sent) cancelRequest(requestId)
           }
-          const timer = setTimeout(() => {
-            cleanup()
-            pending.delete(requestId)
-            reject(new Error(`RPC call "${String(method)}" timed out after ${RPC_TIMEOUT_MS}ms`))
-            cancelRequest(requestId)
-          }, RPC_TIMEOUT_MS)
+          let timer: ReturnType<typeof setTimeout> | undefined
           const cleanup = () => {
-            clearTimeout(timer)
+            if (timer) clearTimeout(timer)
             signal?.removeEventListener("abort", onAbort)
           }
+          const armTimeout = (remaining: number) => {
+            const delay = Math.min(remaining, MAX_TIMER_DELAY_MS)
+            timer = setTimeout(() => {
+              if (remaining > MAX_TIMER_DELAY_MS) {
+                armTimeout(remaining - MAX_TIMER_DELAY_MS)
+                return
+              }
+              cleanup()
+              pending.delete(requestId)
+              reject(new Error(`RPC call "${String(method)}" timed out after ${timeoutMs}ms`))
+              cancelRequest(requestId)
+            }, delay)
+          }
+          armTimeout(timeoutMs)
           pending.set(requestId, { resolve, reject, cleanup })
           signal?.addEventListener("abort", onAbort, { once: true })
           try {

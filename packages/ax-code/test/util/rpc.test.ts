@@ -197,6 +197,93 @@ describe("Rpc", () => {
       }
     })
 
+    test("honors a per-call timeoutMs shorter than the default", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const pair = connect({ run: () => new Promise<string>(() => {}) })
+      const client = Rpc.client<{ run(input: undefined): Promise<string> }>(pair.target)
+      const settled = vi.fn()
+      const pending = client.call("run", undefined, { timeoutMs: 1_500 }).then(settled, settled)
+      try {
+        await vi.advanceTimersByTimeAsync(1_499)
+        expect(settled).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1)
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("1500ms") }))
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        await pending
+        await pair.restore()
+      }
+    })
+
+    test("honors a per-call timeoutMs longer than the default", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const pair = connect({ run: () => new Promise<string>(() => {}) })
+      const client = Rpc.client<{ run(input: undefined): Promise<string> }>(pair.target)
+      const settled = vi.fn()
+      const pending = client.call("run", undefined, { timeoutMs: 180_000 }).then(settled, settled)
+      try {
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(settled).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("180000ms") }))
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        await pending
+        await pair.restore()
+      }
+    })
+
+    test("does not overflow the platform timer for a very long per-call timeout", async () => {
+      const pair = connect({
+        run: () => new Promise<string>((resolve) => setTimeout(() => resolve("ok"), 20)),
+      })
+      const client = Rpc.client<{ run(input: undefined): Promise<string> }>(pair.target)
+      try {
+        await expect(client.call("run", undefined, { timeoutMs: 2_147_483_648 })).resolves.toBe("ok")
+      } finally {
+        await pair.restore()
+      }
+    })
+
+    test("expires a very long per-call timeout after the full requested delay", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const pair = connect({ run: () => new Promise<string>(() => {}) })
+      const client = Rpc.client<{ run(input: undefined): Promise<string> }>(pair.target)
+      const settled = vi.fn()
+      const pending = client.call("run", undefined, { timeoutMs: 2_147_483_648 }).then(settled, settled)
+      try {
+        await vi.advanceTimersByTimeAsync(2_147_483_647)
+        expect(settled).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(settled).toHaveBeenCalledWith(
+          expect.objectContaining({ message: expect.stringContaining("2147483648ms") }),
+        )
+      } finally {
+        await pending
+        await pair.restore()
+      }
+    })
+
+    test("falls back to the default timeout when timeoutMs is not a positive finite number", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const pair = connect({ run: () => new Promise<string>(() => {}) })
+      const client = Rpc.client<{ run(input: undefined): Promise<string> }>(pair.target)
+      const settled = vi.fn()
+      const pending = client.call("run", undefined, { timeoutMs: 0 }).then(settled, settled)
+      try {
+        await vi.advanceTimersByTimeAsync(59_999)
+        expect(settled).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1)
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("60000ms") }))
+      } finally {
+        await pending
+        await pair.restore()
+      }
+    })
+
     test("removes cancellation listeners after success", async () => {
       const pair = connect({ run: () => "ok" })
       try {

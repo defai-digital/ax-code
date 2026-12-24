@@ -238,6 +238,58 @@ describe("tool.bash helpers", () => {
   })
 })
 
+// Full-buffer reference implementation copied from the pre-fast-path
+// tailBashMetadata, so the bounded-suffix path is proven byte-identical.
+function referenceSafeUtf8SuffixLength(chunk: Buffer, maxBytes: number): number {
+  const bounded = Math.min(Math.max(0, maxBytes), chunk.length)
+  let start = chunk.length - bounded
+  while (start < chunk.length && (chunk[start]! & 0xc0) === 0x80) start++
+  return chunk.length - start
+}
+
+function referenceTailBashMetadata(input: string, maxBytes: number): string {
+  if (Buffer.byteLength(input, "utf8") <= maxBytes) return input
+  const bytes = Buffer.from(input, "utf8")
+  if (bytes.byteLength <= maxBytes) return "...\n\n" + input
+  const start = bytes.byteLength - referenceSafeUtf8SuffixLength(bytes, maxBytes)
+  return "...\n\n" + bytes.subarray(start).toString("utf8")
+}
+
+describe("tailBashMetadata bounded-suffix fast path", () => {
+  const CAP = 30_000
+
+  function sized(unit: string, codeUnits: number): string {
+    return unit.repeat(Math.ceil(codeUnits / unit.length)).slice(0, codeUnits)
+  }
+
+  test.each([
+    ["ASCII", "a"],
+    ["CJK", "你"],
+    ["emoji surrogate pairs", "\u{1F600}"],
+    ["mixed", "a你\u{1F600}"],
+  ])("matches the full-buffer reference for %s around and far above the cap", (_name, unit) => {
+    for (const size of [CAP - 1, CAP, CAP + 1, CAP * 2 + 1, CAP * 25 + 3]) {
+      const input = sized(unit, size)
+      expect(tailBashMetadata(input, CAP)).toBe(referenceTailBashMetadata(input, CAP))
+    }
+  })
+
+  test.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16])(
+    "matches the full-buffer reference when the suffix slice starts on a lone low surrogate (cap %i)",
+    (cap) => {
+      // Odd-indexed slice boundaries land inside a surrogate pair, so the
+      // bounded suffix starts with a lone low surrogate (U+FFFD = 3 bytes).
+      const input = "a" + "\u{1F600}".repeat(12)
+      expect(tailBashMetadata(input, cap)).toBe(referenceTailBashMetadata(input, cap))
+    },
+  )
+
+  test("matches the reference when the input ends on a lone high surrogate", () => {
+    const input = "x".repeat(CAP + 50) + "\u{1F600}".slice(0, 1)
+    expect(tailBashMetadata(input, CAP)).toBe(referenceTailBashMetadata(input, CAP))
+  })
+})
+
 describe("wgetHostDirectory", () => {
   test("lowercases the host and drops userinfo and the scheme default port", () => {
     expect(wgetHostDirectory("http://User:pw@Example.COM:80/a/b.txt")).toBe("example.com")

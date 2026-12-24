@@ -422,7 +422,7 @@ describe("source mapping and authoring", () => {
     expect(output.javascript).toContain("lookup(input)")
     expect(output.javascript).not.toContain("eval(")
   })
-  test("imperative authoring supports explicit lifecycle and execution cancellation", () => {
+  test("imperative authoring supports explicit lifecycle and execution cancellation", async () => {
     const output = BrowserAuthoring.generate(
       BrowserAuthoring.Parameters.parse({
         action: "author",
@@ -439,9 +439,9 @@ describe("source mapping and authoring", () => {
     expect(output.javascript).toContain("{ signal: lifecycleSignal }")
     expect(output.javascript).toContain("lookup(input, { signal: executionSignal })")
     expect(output.javascript).toContain("readOnlyHint: true")
-    expect(BrowserAuthoring.hasExport("// export function lookup() {}", "lookup")).toBe(false)
-    expect(BrowserAuthoring.hasExport("export const lookup = () => 1", "lookup")).toBe(true)
-    expect(BrowserAuthoring.hasExport("export function lookup() { !!!", "lookup")).toBe(false)
+    expect(await BrowserAuthoring.hasExport("// export function lookup() {}", "lookup")).toBe(false)
+    expect(await BrowserAuthoring.hasExport("export const lookup = () => 1", "lookup")).toBe(true)
+    expect(await BrowserAuthoring.hasExport("export function lookup() { !!!", "lookup")).toBe(false)
   })
   test.each([
     { type: "string", minimum: 2 },

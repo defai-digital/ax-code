@@ -1,6 +1,9 @@
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   createExternalSessionWatch,
+  EXTERNAL_SESSION_POLL_INTERVAL_MS,
+  EXTERNAL_SESSION_POLL_MAX_INTERVAL_MS,
+  EXTERNAL_SESSION_POLL_TIMEOUT_MS,
   latestMessageFingerprint,
   type LatestMessageInfo,
   type LatestMessagePart,
@@ -10,6 +13,7 @@ type Latest = { info: LatestMessageInfo; parts: LatestMessagePart[] }
 
 function harness(initial: { remote?: Latest; local?: Latest } = {}) {
   const timers: Array<() => void> = []
+  const delays: number[] = []
   const state = {
     remote: initial.remote as Latest | undefined,
     local: initial.local as Latest | undefined,
@@ -35,8 +39,9 @@ function harness(initial: { remote?: Latest; local?: Latest } = {}) {
       state.local = state.remote
     },
     onError: (_sessionID, error) => errors.push(error),
-    setTimer: (run) => {
+    setTimer: (run, ms) => {
       timers.push(run)
+      delays.push(ms)
       return timers.length
     },
     clearTimer: () => {},
@@ -48,13 +53,17 @@ function harness(initial: { remote?: Latest; local?: Latest } = {}) {
     run()
     for (let i = 0; i < 10; i++) await Promise.resolve()
   }
-  return { state, watch, resyncs, errors, tick, timers }
+  return { state, watch, resyncs, errors, tick, timers, delays }
 }
 
 const user = (id: string): Latest => ({ info: { id }, parts: [{ id: `${id}-text` }] })
 const assistant = (id: string, completed?: number, parts: LatestMessagePart[] = []): Latest => ({
   info: { id, time: { completed } },
   parts,
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe("latestMessageFingerprint", () => {
@@ -204,6 +213,85 @@ describe("external session watch", () => {
     h.state.failFetch = true
     await h.tick()
     expect(h.errors).toHaveLength(2)
+  })
+
+  test("backs off after consecutive unchanged polls and resets when the remote changes", async () => {
+    const h = harness({ remote: assistant("m1", 1), local: assistant("m1", 1) })
+    const stop = h.watch.watch("ses_1")
+    expect(h.delays).toEqual([EXTERNAL_SESSION_POLL_INTERVAL_MS])
+
+    // The first poll establishes the baseline; the next four are still unchanged.
+    for (let i = 0; i < 5; i++) await h.tick()
+    expect(h.delays).toEqual(Array(6).fill(EXTERNAL_SESSION_POLL_INTERVAL_MS))
+
+    // The fifth consecutive unchanged poll doubles the delay for the next one.
+    await h.tick()
+    expect(h.delays.at(-1)).toBe(EXTERNAL_SESSION_POLL_INTERVAL_MS * 2)
+
+    await h.tick()
+    expect(h.delays.at(-1)).toBe(EXTERNAL_SESSION_POLL_INTERVAL_MS * 4)
+
+    for (let i = 0; i < 4; i++) await h.tick()
+    expect(h.delays.at(-1)).toBe(EXTERNAL_SESSION_POLL_MAX_INTERVAL_MS)
+
+    h.state.remote = user("m2")
+    await h.tick()
+    expect(h.delays.at(-1)).toBe(EXTERNAL_SESSION_POLL_INTERVAL_MS)
+    expect(h.resyncs).toEqual(["ses_1"])
+    stop()
+  })
+
+  test("a hung poll times out as a failure and later polls still run", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const timers: Array<() => void> = []
+    const errors: unknown[] = []
+    const resyncs: string[] = []
+    const signals: Array<AbortSignal | undefined> = []
+    const gate = Promise.withResolvers<Latest>()
+    const latest = user("m1")
+    let calls = 0
+    const watch = createExternalSessionWatch({
+      fetchLatest: (_sessionID, options) => {
+        calls += 1
+        signals.push(options?.signal)
+        if (calls === 1) return gate.promise
+        return Promise.resolve(latest)
+      },
+      localFingerprint: () => latestMessageFingerprint(latest.info, latest.parts),
+      isLocallyCovered: () => false,
+      resync: async (sessionID) => {
+        resyncs.push(sessionID)
+      },
+      onError: (_sessionID, error) => errors.push(error),
+      setTimer: (run) => {
+        timers.push(run)
+        return timers.length
+      },
+      clearTimer: () => {},
+    })
+    const stop = watch.watch("ses_1")
+    timers.shift()!()
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(calls).toBe(1)
+    expect(timers).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(EXTERNAL_SESSION_POLL_TIMEOUT_MS)
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(errors).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(timers).toHaveLength(1)
+
+    // A late result from the timed-out lookup must not resync or disturb the next poll.
+    gate.resolve(assistant("late", 1))
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(resyncs).toEqual([])
+
+    timers.shift()!()
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(calls).toBe(2)
+    expect(resyncs).toEqual([])
+    expect(errors).toHaveLength(1)
+    stop()
   })
 
   test("stopping the watch ends polling for that session", async () => {
