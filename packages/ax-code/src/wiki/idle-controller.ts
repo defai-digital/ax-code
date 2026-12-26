@@ -48,6 +48,7 @@ export function createWikiIdleController(input: {
   let failures = 0
   let checking = false
   let activityRevision = 0
+  let requestRevision = 0
   const publish = (next: Partial<WikiMaintenanceStatus>) => {
     status = { ...status, ...next }
   }
@@ -68,6 +69,7 @@ export function createWikiIdleController(input: {
     if (stopped || flight || checking) return
     checking = true
     const checkedRevision = activityRevision
+    const checkedRequest = requestRevision
     try {
       const policy = await input.policy()
       if (stopped) return
@@ -180,6 +182,12 @@ export function createWikiIdleController(input: {
           schedule(pollMs)
         })
     } catch (error) {
+      if (stopped) return
+      // A newer refresh needs its own policy and idle checks before backoff applies.
+      if (checkedRequest !== requestRevision) {
+        schedule(0)
+        return
+      }
       input.onError?.(error)
       failures++
       retryAt = Date.now() + retryMs
@@ -202,6 +210,7 @@ export function createWikiIdleController(input: {
   return {
     status: () => ({ ...status }),
     request() {
+      requestRevision++
       // A build in flight settles through finally → schedule(pollMs), so the
       // flags must be latched even then: a request dropped here would leave the
       // follow-up check non-explicit, where the failure cooldown the user just

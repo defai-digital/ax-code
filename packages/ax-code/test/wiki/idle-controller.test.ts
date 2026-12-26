@@ -16,6 +16,31 @@ function setup(overrides: Partial<Parameters<typeof createWikiIdleController>[0]
   return { idle, policy, build, controller: createWikiIdleController({ idle, policy, build, ...overrides }) }
 }
 describe("default idle Wiki maintenance", () => {
+  test("a refresh requested during a failing idle check bypasses that check's backoff", async () => {
+    const s = setup()
+    s.idle.mockImplementationOnce(async () => {
+      s.controller.request()
+      throw new Error("stale idle check")
+    })
+    await vi.advanceTimersByTimeAsync(30_001)
+    expect(s.idle).toHaveBeenCalledTimes(2)
+    expect(s.build).toHaveBeenCalledWith(expect.anything(), expect.anything(), { explicit: true })
+    await s.controller.dispose()
+  })
+
+  test("a late policy failure after disposal cannot publish a failure", async () => {
+    const onError = vi.fn()
+    const s = setup({ onError })
+    s.policy.mockImplementationOnce(async () => {
+      await s.controller.dispose()
+      throw new Error("disposed instance")
+    })
+    const before = s.controller.status()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(onError).not.toHaveBeenCalled()
+    expect(s.controller.status()).toEqual(before)
+  })
+
   test("foreground activity during an asynchronous idle check invalidates that check", async () => {
     let resolveIdle!: (idle: boolean) => void
     const s = setup({
