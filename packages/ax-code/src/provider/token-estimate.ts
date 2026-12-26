@@ -83,13 +83,6 @@ export namespace TokenEstimate {
     return mediaEntries(part).some(isMediaEntry)
   }
 
-  // Per-message estimate cache. Serializing a message's content dominates the
-  // estimate cost, and this runs against the full history on every prompt
-  // step. Message objects are stable across steps (toModelMessages caches
-  // per-message conversions and treats results as immutable), so the object
-  // itself is a safe cache key; replaced objects simply miss and recompute.
-  const estimateCache = new WeakMap<ModelMessage, number>()
-
   /**
    * Estimated tokens for one message: string content as-is, parts serialized
    * to JSON, plus the fixed per-message framing overhead. Media parts — and
@@ -100,8 +93,8 @@ export namespace TokenEstimate {
     if (typeof message.content === "string") {
       return Token.estimate(message.content) + MESSAGE_OVERHEAD_TOKENS
     }
-    const cached = estimateCache.get(message)
-    if (cached !== undefined) return cached
+    // Parts and nested tool results can change in place. Object identity alone
+    // cannot validate an estimate after a ledger anchor is invalidated.
     const parts = Array.isArray(message.content) ? message.content : []
     const hasMedia = parts.some(isMediaPart)
     let estimate: number
@@ -123,9 +116,7 @@ export namespace TokenEstimate {
         }
       }
     }
-    const total = estimate + MESSAGE_OVERHEAD_TOKENS
-    estimateCache.set(message, total)
-    return total
+    return estimate + MESSAGE_OVERHEAD_TOKENS
   }
 
   export function toolSchemaTokens(tools: Iterable<{ id: string; description?: string; inputSchema: unknown }>) {

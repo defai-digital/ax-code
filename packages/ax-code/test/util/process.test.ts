@@ -105,6 +105,12 @@ describe("util.process", () => {
     expect(err.stderr.toString()).toBe("bad")
   })
 
+  test("does not turn a timeout beyond the platform timer limit into an immediate kill", async () => {
+    const out = await Process.run(node('process.stdout.write("done")'), { timeout: 2_147_483_648, nothrow: true })
+    expect(out.code).toBe(0)
+    expect(out.stdout.toString()).toBe("done")
+  })
+
   test("aborts a running process", async () => {
     const abort = new AbortController()
     const started = Date.now()

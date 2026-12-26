@@ -1,6 +1,7 @@
 import { toErrorMessage } from "./error-message"
 import { stringifyTolerant } from "./json-tolerant"
 import { parseJsonPayload } from "./json-value"
+import { scheduleTimeout } from "./long-timeout"
 
 export namespace Rpc {
   export type Context = { signal: AbortSignal }
@@ -406,7 +407,6 @@ export namespace Rpc {
   // 60s matches the TUI's typical request envelope and is generous
   // enough for any legitimate intra-process RPC. See BUG-77.
   const RPC_TIMEOUT_MS = 60_000
-  const MAX_TIMER_DELAY_MS = 2_147_483_647
 
   type PendingEntry = {
     resolve: (value: any) => void
@@ -519,25 +519,16 @@ export namespace Rpc {
             reject(signal?.reason)
             if (sent) cancelRequest(requestId)
           }
-          let timer: ReturnType<typeof setTimeout> | undefined
           const cleanup = () => {
-            if (timer) clearTimeout(timer)
+            cancelTimeout()
             signal?.removeEventListener("abort", onAbort)
           }
-          const armTimeout = (remaining: number) => {
-            const delay = Math.min(remaining, MAX_TIMER_DELAY_MS)
-            timer = setTimeout(() => {
-              if (remaining > MAX_TIMER_DELAY_MS) {
-                armTimeout(remaining - MAX_TIMER_DELAY_MS)
-                return
-              }
-              cleanup()
-              pending.delete(requestId)
-              reject(new Error(`RPC call "${String(method)}" timed out after ${timeoutMs}ms`))
-              cancelRequest(requestId)
-            }, delay)
-          }
-          armTimeout(timeoutMs)
+          const cancelTimeout = scheduleTimeout(() => {
+            cleanup()
+            pending.delete(requestId)
+            reject(new Error(`RPC call "${String(method)}" timed out after ${timeoutMs}ms`))
+            cancelRequest(requestId)
+          }, timeoutMs)
           pending.set(requestId, { resolve, reject, cleanup })
           signal?.addEventListener("abort", onAbort, { once: true })
           try {

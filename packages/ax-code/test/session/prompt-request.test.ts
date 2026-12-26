@@ -25,12 +25,11 @@ describe("session.prompt request helpers", () => {
       { role: "assistant", content: [{ type: "text", text: "abcd" }] },
     ] as any
     const first = estimateRequestTokens({ system: [], messages })
-    // Second call hits the per-message cache for array content.
     const second = estimateRequestTokens({ system: [], messages })
     expect(second).toBe(first)
 
     // A replaced message object (how the prompt loop expresses content
-    // changes) must miss the cache and reflect its new content.
+    // changes) must reflect its new content.
     const grown = [messages[0], { role: "assistant", content: [{ type: "text", text: "abcd".repeat(10) }] }] as any
     expect(estimateRequestTokens({ system: [], messages: grown })).toBeGreaterThan(first)
   })

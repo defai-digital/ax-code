@@ -37,20 +37,14 @@ describe("messageTokens", () => {
     expect(TokenEstimate.messageTokens(message)).toBe(legacy)
   })
 
-  test("per-message cache is keyed on the message object (parts content)", () => {
-    const content: UserContent = [{ type: "text", text: "hello" }]
-    const message: ModelMessage = { role: "user", content }
-    const first = TokenEstimate.messageTokens(message)
-    // Mutating content after the first estimate must not change the result:
-    // the WeakMap cache is keyed on object identity (same contract as the
-    // previous prompt-request cache). String content is cheap enough that it
-    // is computed fresh on every call, like the previous implementation.
-    ;(message as { content: unknown }).content = [{ type: "text", text: "a".repeat(4000) }]
-    expect(TokenEstimate.messageTokens(message)).toBe(first)
-    // A fresh object with the mutated content computes fresh.
-    expect(TokenEstimate.messageTokens({ role: "user", content: [{ type: "text", text: "a".repeat(4000) }] })).toBe(
-      Token.estimate(JSON.stringify([{ type: "text", text: "a".repeat(4000) }])) + 4,
-    )
+  test("estimates the current content after an edit or replacement", () => {
+    const part = { type: "text" as const, text: "hello" }
+    const message: ModelMessage = { role: "user", content: [part] }
+    expect(TokenEstimate.messageTokens(message)).toBe(Token.estimate(JSON.stringify([part])) + 4)
+    part.text = "a".repeat(4000)
+    expect(TokenEstimate.messageTokens(message)).toBe(Token.estimate(JSON.stringify([part])) + 4)
+    message.content = [{ type: "image", image: new URL("https://example.test/cat.png") }]
+    expect(TokenEstimate.messageTokens(message)).toBe(TokenEstimate.IMAGE_TOKENS + 4)
     // String content is not cached.
     const stringMessage: ModelMessage = { role: "user", content: "abcd" }
     expect(TokenEstimate.messageTokens(stringMessage)).toBe(5)

@@ -2910,7 +2910,6 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
       // remain in the snapshot but are excluded from the runtime picker,
       // token plans carry curated Qwen + image models (DeepSeek/GLM/MiniMax/
       // Kimi, qwen3.6-plus/qwen3.7-max, and preview SKUs are hidden).
-      const expectedCodingPlanModels = ["glm-5", "qwen3.7-plus"]
       const expectedTokenPlanModels = [
         "qwen-image-2.0",
         "qwen-image-2.0-pro",
@@ -2920,9 +2919,16 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
         "wan2.7-image",
         "wan2.7-image-pro",
       ]
-      expect(Object.keys(codingPlan.models).sort()).toEqual(expectedCodingPlanModels)
-      expect(Object.keys(codingPlanCn.models).sort()).toEqual(expectedCodingPlanModels)
-      for (const provider of [codingPlan, codingPlanCn]) {
+      // Each region can retire GLM-5 independently. The generator keeps the
+      // catalog row, but the picker filters deprecated models.
+      for (const [id, provider] of [
+        ["alibaba-coding-plan", codingPlan],
+        ["alibaba-coding-plan-cn", codingPlanCn],
+      ] as const) {
+        const glm: { status?: string; id: string } = bundledSnapshot[id].models["glm-5"]
+        expect(glm.id).toBe("glm-5")
+        const expected = glm.status === "deprecated" ? ["qwen3.7-plus"] : ["glm-5", "qwen3.7-plus"]
+        expect(Object.keys(provider.models).sort()).toEqual(expected)
         expect(provider.models["qwen3-coder-next"]).toBeUndefined()
         expect(provider.models["qwen3-coder-plus"]).toBeUndefined()
       }

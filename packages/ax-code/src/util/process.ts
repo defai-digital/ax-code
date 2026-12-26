@@ -3,6 +3,7 @@ import { type Readable } from "node:stream"
 import launch from "cross-spawn"
 import { Shell } from "../shell/shell"
 import { toErrorMessage } from "./error-message"
+import { scheduleTimeout } from "./long-timeout"
 
 // A container can leave a descendant holding the stdout/stderr pipe open after
 // the direct child exits. Poll at this interval to tell an open-but-idle pipe
@@ -143,7 +144,7 @@ export namespace Process {
 
     let closed = false
     let termination: Promise<void> | undefined
-    let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+    let cancelTimeout: (() => void) | undefined
     let timedOut = false
     let aborted = false
 
@@ -151,7 +152,7 @@ export namespace Process {
       if (closed) return
       if (proc.exitCode !== null || proc.signalCode !== null) return
       closed = true
-      if (timeoutTimer) clearTimeout(timeoutTimer)
+      cancelTimeout?.()
       if (graceful) aborted = true
       else timedOut = true
       // Snapshot and signal the tree before the parent can exit and orphan its
@@ -164,7 +165,7 @@ export namespace Process {
         if (opts.abort && onAbort) {
           opts.abort.removeEventListener("abort", onAbort)
         }
-        if (timeoutTimer) clearTimeout(timeoutTimer)
+        cancelTimeout?.()
       }
 
       proc.once("exit", (code, signal) => {
@@ -253,14 +254,13 @@ export namespace Process {
       if (opts.abort.aborted) terminate(true)
     }
 
-    if (opts.timeout !== undefined) {
-      timeoutTimer = setTimeout(() => terminate(false), opts.timeout)
+    if (!closed && opts.timeout !== undefined) {
+      cancelTimeout = scheduleTimeout(() => terminate(false), opts.timeout, opts.unref)
     }
 
     child.exited = exited
     if (opts.unref) {
       proc.unref()
-      timeoutTimer?.unref()
       if (opts.stdout === "pipe") (proc.stdout as unknown as { unref?: () => void })?.unref?.()
       if (opts.stderr === "pipe") (proc.stderr as unknown as { unref?: () => void })?.unref?.()
     }
