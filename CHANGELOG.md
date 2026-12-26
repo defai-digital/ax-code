@@ -6,6 +6,16 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.33.1] - 2026-12-26
+
+### Fixed
+
+- Recalculate context estimates after edits to message parts and tool results.
+- Honor long process and RPC timeouts without terminating work immediately.
+- Preserve output while slow readers drain child processes and flag truncated file searches.
+- Check nested shell commands more consistently and refresh incomplete platform probes.
+- Restore normal polling after local turns and keep changed-file summaries on the latest assistant message.
+
 ## [7.33.0] - 2026-12-23
 
 ### Fixed
