@@ -49,7 +49,7 @@ ax-code wiki doctor
 
 A missing Wiki can still give a successful status command; check its reported existence and health. Stale or unhealthy output needs investigation. The CLI viewer is a fixed snapshot: reopen it after an update.
 
-In current TUI versions, `/wiki-viz` opens the viewer and requests maintenance. Interactive idle maintenance is enabled by default; foreground work takes priority. Headless runs do not enable that scheduler.
+In current TUI versions, `/wiki-viz` opens the viewer and requests maintenance. Interactive idle maintenance updates an existing Wiki by default but does not create the first Wiki automatically; set `"wiki": { "auto": true }` to allow automatic creation, or use an explicit generate/update command. Foreground work takes priority. Headless runs do not enable that scheduler.
 
 ## Control generation
 

@@ -56,6 +56,7 @@ export const { use: useWikiVisualization, provider: WikiVisualizationProvider } 
         sdk.fetch === transport
       void (async () => {
         let registered = false
+        let disabled = false
         let failures = 0
         while (isCurrent()) {
           try {
@@ -70,7 +71,11 @@ export const { use: useWikiVisualization, provider: WikiVisualizationProvider } 
               action: registered ? undefined : "enable",
             })
             if (!isCurrent()) return
-            registered = true
+            disabled = status.phase === "disabled"
+            // Re-send `enable` after a disabled state so an externally created
+            // Wiki or updated wiki.auto can arm maintenance without a draft or
+            // session change. Avoid a server idle controller while disabled.
+            registered = !disabled
             failures = 0
             setMaintenance(status)
           } catch (error) {
@@ -82,10 +87,12 @@ export const { use: useWikiVisualization, provider: WikiVisualizationProvider } 
             )
               return
             registered = false
+            disabled = false
             failures++
           }
           try {
-            await wikiPollDelay(signal, Math.min(1500 * 2 ** Math.min(failures, 5), 60_000))
+            const delay = disabled ? 30_000 : 1500
+            await wikiPollDelay(signal, Math.min(delay * 2 ** Math.min(failures, 5), 60_000))
           } catch {
             return
           }

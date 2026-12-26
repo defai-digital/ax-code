@@ -100,12 +100,14 @@ snapshot is available. Opening the graph requests generation or incremental upda
 it skips the normal idle delay but waits for active sessions, queued work and a
 nonempty TUI draft. A failed browser launch offers a copyable link.
 
-Interactive AX Code enables background Wiki maintenance by default. After 30 seconds
-of quiet, it generates a missing Wiki or updates stale artifacts. It uses the configured
-Wiki model (or AX Code's default model), source and page budgets, and current agent
-read/write permissions. Foreground work cancels maintenance; incomplete builds do not
-publish partial manifests. Manual edits and protected content are preserved. Maintenance
-does not update AGENTS.md or CLAUDE.md. Headless commands do not enable this scheduler.
+Interactive AX Code maintains an existing Wiki by default: after 30 seconds of quiet
+it updates stale artifacts. It does not create a missing Wiki automatically unless
+`wiki.auto` is explicitly `true`; opening the graph or running `ax-code wiki
+generate/update` requests the first build. It uses the configured Wiki model (or AX
+Code's default model), source and page budgets, and current agent read/write
+permissions. Foreground work cancels maintenance; incomplete builds do not publish
+partial manifests. Manual edits and protected content are preserved. Maintenance does
+not update AGENTS.md or CLAUDE.md. Headless commands do not enable this scheduler.
 
 Git projects use the canonical worktree root, including sessions started inside a
 package. Non-Git directories support an explicit graph request but do not generate
@@ -113,7 +115,7 @@ on startup. Existing local-only runtime connection policy applies. Both the TUI 
 runtime must support these endpoints. Closing the TUI closes its browser bridge.
 The sidebar displays Wiki maintenance state and page progress.
 
-Disable only background maintenance with `"wiki": { "auto": false }` in AX Code
+Disable background maintenance with `"wiki": { "auto": false }` in AX Code
 configuration; an explicit graph request can still generate a Wiki. Set `enabled`
 to `false` to disable generation and Wiki prompt injection. Existing snapshots remain
 viewable. Failed jobs retry with backoff up to three automatic attempts, then wait

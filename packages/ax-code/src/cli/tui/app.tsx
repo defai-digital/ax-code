@@ -397,6 +397,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   createEffect(() => {
     const agent = local.agent.current().name
     sdk.directory
+    sync.data.config.wiki
     const active = wikiDraftActive()
     const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
     void wikiVisualization.enable(agent, active, sessionID)

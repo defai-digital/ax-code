@@ -1,7 +1,7 @@
 import { Log } from "../util/log"
 import path from "node:path"
 import os from "node:os"
-import { realpath } from "node:fs/promises"
+import { realpath, stat } from "node:fs/promises"
 import { WikiMaintenanceSchema } from "./maintenance-schema"
 import { GlobalBus } from "../bus/global"
 import { Instance } from "../project/instance"
@@ -11,9 +11,10 @@ import { SessionStatus } from "../session/status"
 import type { SessionID } from "../session/schema"
 import { TaskQueue } from "../session/task-queue"
 import { FileWatcher } from "../file/watcher"
+import { AX_WIKI_MANIFEST } from "@ax-code/ax-wiki"
 import { getWikiStatus, WikiBuildLockBusyError } from "@ax-code/ax-wiki/node"
 import { createWikiIdleController } from "./idle-controller"
-import { resolveWikiRuntimeConfig, engineConfig } from "./config"
+import { resolveWikiRuntimeConfig, engineConfig, wikiAutomaticEnabled } from "./config"
 import { readWikiBuildReport } from "./build-report"
 import {
   clearWikiFailureMemory,
@@ -65,7 +66,14 @@ export namespace WikiAutomatic {
     const relative = path.relative(root, file)
     return relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
   }
-  async function attach(agent: string, active = false, sessionID?: SessionID) {
+  async function wikiArtifactExists(root: string, dir: string) {
+    try {
+      return (await stat(path.join(root, dir, AX_WIKI_MANIFEST))).isFile()
+    } catch {
+      return false
+    }
+  }
+  async function attach(agent: string, active = false, sessionID?: SessionID, options: { explicit?: boolean } = {}) {
     const scope = state()
     const ticket = ++scope.generation
     const root = await wikiProjectRoot()
@@ -108,130 +116,146 @@ export namespace WikiAutomatic {
     }
     let entry = entries.get(key)
     if (!entry) {
-      const owners = new Map<string, Owner>()
       const git = Instance.project.vcs === "git"
-      const busy = new Map<string, string>()
-      const context = async () => {
-        const selected = owners.values().next().value
-        if (!selected) throw new Error("Wiki maintenance has no active owner")
-        const cfg = await selected.run(() => resolveWikiRuntimeConfig())
-        const rules = await Promise.all([...owners.values()].map((item) => item.rules()))
-        const allowed = (permission: string, relative: string) =>
-          rules.length > 0 &&
-          rules.every(
-            (set) =>
-              // @scan-suppress security_scan - Permission subject only. This join does not open a file.
-              Permission.evaluate(permission, path.join(root, relative), set).action === "allow" &&
-              Permission.evaluate(permission, relative, set).action === "allow",
-          )
-        return { cfg, allowed }
+      if (!config.enabled) return undefined
+      if (!options.explicit) {
+        const existingWiki =
+          !config.auto && config.autoMaintainExisting ? await wikiArtifactExists(root, config.dir) : false
+        if (scope.disposed || ticket !== scope.generation) return undefined
+        if (!git || !wikiAutomaticEnabled(config, existingWiki)) return undefined
       }
-      const controller = createWikiIdleController({
-        onError: (error) =>
-          Log.Default.warn("Wiki background maintenance failed", {
-            failure: error instanceof Error ? error.name : "UnknownError",
-            message: error instanceof Error ? error.message.slice(0, 200) : undefined,
-          }),
-        policy: async () => {
-          const { cfg, allowed } = await context()
-          return {
-            enabled: cfg.enabled,
-            automatic: cfg.auto,
-            writable: allowed("edit", `${cfg.dir}/quickstart.md`) && allowed("read", `${cfg.dir}/.manifest.json`),
-            git,
-          }
-        },
-        idle: async () =>
-          busy.size === 0 && (await Promise.all([...owners.values()].map((item) => item.idle()))).every(Boolean),
-        build: async (signal, progress, options) => {
-          const { cfg, allowed } = await context()
-          signal.throwIfAborted()
-          const status = await getWikiStatus({
-            root,
-            wikiDir: cfg.dir,
-            config: engineConfig(cfg),
-            signal,
-            allowSource: (relative) => allowed("read", relative),
-          })
-          signal.throwIfAborted()
-          if (status.healthy && status.freshness === "fresh") return
+      // Another registration can create this entry while the existence check
+      // above is awaiting; reuse it instead of leaking a second controller.
+      entry = entries.get(key)
+      if (!entry) {
+        const owners = new Map<string, Owner>()
+        const busy = new Map<string, string>()
+        const context = async () => {
           const selected = owners.values().next().value
           if (!selected) throw new Error("Wiki maintenance has no active owner")
-          // Durable failure memory (ADR-155 item 5): an automatic build that
-          // failed deterministically must not be replayed on every quiet
-          // window. An explicit user request always runs. The cooldown is
-          // capped and is cleared by a successful build, a changed head, a
-          // changed generator, or any watched source change.
-          const head = await gitHeadCommit(root)
-          const generatorKey = wikiGeneratorKey(cfg.model)
-          const decision = wikiFailureMemorySuppresses(await readWikiFailureMemory(root, cfg.dir), {
-            now: Date.now(),
-            head,
-            generatorKey,
-          })
-          if (!options.explicit && decision.suppressed) {
-            Log.Default.info("Wiki background maintenance suppressed by failure memory", {
+          const cfg = await selected.run(() => resolveWikiRuntimeConfig())
+          const rules = await Promise.all([...owners.values()].map((item) => item.rules()))
+          const allowed = (permission: string, relative: string) =>
+            rules.length > 0 &&
+            rules.every(
+              (set) =>
+                // @scan-suppress security_scan - Permission subject only. This join does not open a file.
+                Permission.evaluate(permission, path.join(root, relative), set).action === "allow" &&
+                Permission.evaluate(permission, relative, set).action === "allow",
+            )
+          return { cfg, allowed }
+        }
+        const controller = createWikiIdleController({
+          onError: (error) =>
+            Log.Default.warn("Wiki background maintenance failed", {
+              failure: error instanceof Error ? error.name : "UnknownError",
+              message: error instanceof Error ? error.message.slice(0, 200) : undefined,
+            }),
+          policy: async () => {
+            const { cfg, allowed } = await context()
+            const existingWiki = !cfg.auto && cfg.autoMaintainExisting ? await wikiArtifactExists(root, cfg.dir) : false
+            return {
+              enabled: cfg.enabled,
+              automatic: wikiAutomaticEnabled(cfg, existingWiki),
+              writable: allowed("edit", `${cfg.dir}/quickstart.md`) && allowed("read", `${cfg.dir}/.manifest.json`),
+              git,
+            }
+          },
+          idle: async () =>
+            busy.size === 0 && (await Promise.all([...owners.values()].map((item) => item.idle()))).every(Boolean),
+          build: async (signal, progress, options) => {
+            const { cfg, allowed } = await context()
+            signal.throwIfAborted()
+            const status = await getWikiStatus({
               root,
-              dir: cfg.dir,
-              reason: decision.reason,
+              wikiDir: cfg.dir,
+              config: engineConfig(cfg),
+              signal,
+              allowSource: (relative) => allowed("read", relative),
             })
-            // The Wiki is still unhealthy or stale; report the recorded
-            // failure instead of a completed maintenance pass.
-            return { failed: "suppressed" as const, retryAt: decision.retryAt }
-          }
-          let built: Awaited<ReturnType<typeof runNativeWiki>> | undefined
-          try {
-            built = await selected.run(() =>
-              runNativeWiki({
+            signal.throwIfAborted()
+            if (status.healthy && status.freshness === "fresh") return
+            // A Wiki that disappeared after the policy check must not be
+            // recreated automatically while auto creation is not opted in.
+            if (!options.explicit && !cfg.auto && !(await wikiArtifactExists(root, cfg.dir))) return
+            const selected = owners.values().next().value
+            if (!selected) throw new Error("Wiki maintenance has no active owner")
+            // Durable failure memory (ADR-155 item 5): an automatic build that
+            // failed deterministically must not be replayed on every quiet
+            // window. An explicit user request always runs. The cooldown is
+            // capped and is cleared by a successful build, a changed head, a
+            // changed generator, or any watched source change.
+            const head = await gitHeadCommit(root)
+            const generatorKey = wikiGeneratorKey(cfg.model)
+            const decision = wikiFailureMemorySuppresses(await readWikiFailureMemory(root, cfg.dir), {
+              now: Date.now(),
+              head,
+              generatorKey,
+            })
+            if (!options.explicit && decision.suppressed) {
+              Log.Default.info("Wiki background maintenance suppressed by failure memory", {
                 root,
                 dir: cfg.dir,
-                action: status.healthy ? "update" : "generate",
-                signal,
-                lockTimeoutMs: 100,
-                includeGraphEvidence: false,
-                idleEmbeddings: cfg.localEmbeddings,
-                allowSource: (relative) => allowed("read", relative),
-                allowWrite: (relative) => allowed("edit", relative),
-                sessionID: selected.sessionID,
-                onProgress: progress,
-              }),
-            )
-          } catch (error) {
-            // Foreground activity and disposal are preemptions, but a run
-            // deadline is a failure that must back off across restarts too.
-            // Lock contention with a CLI update or another server is also
-            // excluded: the page set was never attempted.
-            const lockBusy =
-              error instanceof WikiBuildLockBusyError ||
-              (error instanceof Error && error.name === "WikiBuildLockBusyError")
-            if ((!signal.aborted || signal.reason?.name === "TimeoutError") && !lockBusy) {
-              const report = await readWikiBuildReport(root, cfg.dir)
+                reason: decision.reason,
+              })
+              // The Wiki is still unhealthy or stale; report the recorded
+              // failure instead of a completed maintenance pass.
+              return { failed: "suppressed" as const, retryAt: decision.retryAt }
+            }
+            let built: Awaited<ReturnType<typeof runNativeWiki>> | undefined
+            try {
+              built = await selected.run(() =>
+                runNativeWiki({
+                  root,
+                  dir: cfg.dir,
+                  action: status.healthy ? "update" : "generate",
+                  signal,
+                  lockTimeoutMs: 100,
+                  includeGraphEvidence: false,
+                  idleEmbeddings: cfg.localEmbeddings,
+                  allowSource: (relative) => allowed("read", relative),
+                  allowWrite: (relative) => allowed("edit", relative),
+                  sessionID: selected.sessionID,
+                  onProgress: progress,
+                }),
+              )
+            } catch (error) {
+              // Foreground activity and disposal are preemptions, but a run
+              // deadline is a failure that must back off across restarts too.
+              // Lock contention with a CLI update or another server is also
+              // excluded: the page set was never attempted.
+              const lockBusy =
+                error instanceof WikiBuildLockBusyError ||
+                (error instanceof Error && error.name === "WikiBuildLockBusyError")
+              if ((!signal.aborted || signal.reason?.name === "TimeoutError") && !lockBusy) {
+                const report = await readWikiBuildReport(root, cfg.dir)
+                await recordWikiFailure(root, cfg.dir, {
+                  head,
+                  generatorKey,
+                  planHash: report?.planHash,
+                  error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+                })
+              }
+              throw error
+            }
+            // A partial update published the other pages but still failed a page;
+            // remember it so the cooldown covers a deterministically failing page
+            // instead of burning a model call on every quiet window.
+            if (built && built.failedPages.length > 0) {
               await recordWikiFailure(root, cfg.dir, {
                 head,
                 generatorKey,
-                planHash: report?.planHash,
-                error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+                planHash: built.manifest.planHash,
+                error: `page generation failed: ${built.failedPages.map((page) => page.path).join(", ")}`,
               })
+              return { failed: "partial" as const }
             }
-            throw error
-          }
-          // A partial update published the other pages but still failed a page;
-          // remember it so the cooldown covers a deterministically failing page
-          // instead of burning a model call on every quiet window.
-          if (built && built.failedPages.length > 0) {
-            await recordWikiFailure(root, cfg.dir, {
-              head,
-              generatorKey,
-              planHash: built.manifest.planHash,
-              error: `page generation failed: ${built.failedPages.map((page) => page.path).join(", ")}`,
-            })
-            return { failed: "partial" as const }
-          }
-          await clearWikiFailureMemory(root, cfg.dir)
-        },
-      })
-      entry = { root, dir: config.dir, owners, busy, controller }
-      entries.set(key, entry)
+            await clearWikiFailureMemory(root, cfg.dir)
+          },
+        })
+        entry = { root, dir: config.dir, owners, busy, controller }
+        entries.set(key, entry)
+      }
     }
     const previous = entry.owners.get(Instance.directory)
     entry.owners.set(Instance.directory, owner)
@@ -240,7 +264,7 @@ export namespace WikiAutomatic {
       entry.controller.activity()
     return entry
   }
-  /** Only explicit interactive registration or refresh enables maintenance. */
+  /** Interactive registration arms only automatic maintenance that policy permits; refresh is explicit. */
   export async function enable(agent: string, active = false, sessionID?: SessionID) {
     return (
       (await attach(agent, active, sessionID))?.controller.status() ?? {
@@ -254,7 +278,9 @@ export namespace WikiAutomatic {
   }
   export async function refresh(agent: string, active?: boolean, sessionID?: SessionID) {
     const previous = state().entry?.owners.get(Instance.directory)
-    const entry = await attach(agent, active ?? previous?.active ?? false, sessionID ?? previous?.sessionID)
+    const entry = await attach(agent, active ?? previous?.active ?? false, sessionID ?? previous?.sessionID, {
+      explicit: true,
+    })
     entry?.controller.request()
     return (
       entry?.controller.status() ?? {

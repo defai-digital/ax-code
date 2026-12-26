@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest"
 import path from "node:path"
-import { mkdir } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { Instance } from "../../src/project/instance"
 import { Agent } from "../../src/agent/agent"
 import { Permission } from "../../src/permission"
@@ -129,7 +129,7 @@ test("a pending interactive registration cannot create jobs after instance dispo
   })
 })
 test("a non-empty interactive draft blocks even explicit refresh", async () => {
-  await using tmp = await tmpdir({ git: true })
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
   vi.spyOn(Agent, "get").mockImplementation(async (name) => ({
     name,
     mode: "primary",
@@ -152,7 +152,7 @@ test("a non-empty interactive draft blocks even explicit refresh", async () => {
 })
 
 test("deleting a busy session releases its project maintenance blocker", async () => {
-  await using tmp = await tmpdir({ git: true })
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
   vi.spyOn(Agent, "get").mockImplementation(async (name) => ({
     name,
     mode: "primary",
@@ -176,7 +176,7 @@ test("deleting a busy session releases its project maintenance blocker", async (
   })
 })
 test("registration carries the invoking session through to generation", async () => {
-  await using tmp = await tmpdir({ git: true })
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
   vi.spyOn(Agent, "get").mockImplementation(async (name) => ({
     name,
     mode: "primary",
@@ -313,7 +313,7 @@ test("a preempted maintenance build is not recorded as a durable failure", async
 })
 
 test("a maintenance deadline records durable backoff that survives instance restart", async () => {
-  await using tmp = await tmpdir({ git: true })
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
   vi.spyOn(Agent, "get").mockImplementation(async (name) => ({
     name,
     mode: "primary",
@@ -431,4 +431,163 @@ test("an explicit request still runs while a failure cooldown is active", async 
   })
   // A successful build clears the memory again.
   expect(await readWikiFailureMemory(tmp.path, ".ax-wiki")).toBeUndefined()
+})
+
+const allowAgent = async (name: string) => ({
+  name,
+  mode: "primary" as const,
+  native: true,
+  options: {},
+  permission: Permission.fromConfig({ "*": "allow" }),
+})
+
+async function createPublishedWiki(root: string, dir = ".ax-wiki") {
+  await mkdir(path.join(root, dir), { recursive: true })
+  await writeFile(
+    path.join(root, dir, ".manifest.json"),
+    JSON.stringify({ schemaVersion: 1, generator: "ax-wiki", pages: {} }),
+  )
+}
+
+test("unset auto leaves a missing Wiki for an explicit request", async () => {
+  await using tmp = await tmpdir({ git: true })
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(state.build).not.toHaveBeenCalled()
+      await WikiAutomatic.refresh("build")
+      await waitForBuildCalls(1)
+    },
+  })
+})
+
+test("unset auto registers an existing Wiki for automatic maintenance", async () => {
+  await using tmp = await tmpdir({ git: true })
+  await createPublishedWiki(tmp.path)
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "queued", reason: "idle" })
+    },
+  })
+})
+
+test("auto false keeps an existing Wiki for explicit refresh only", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: false } } })
+  await createPublishedWiki(tmp.path)
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(state.build).not.toHaveBeenCalled()
+      await WikiAutomatic.refresh("build")
+      await waitForBuildCalls(1)
+    },
+  })
+})
+
+test("auto true registers a missing Wiki for automatic creation", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "queued", reason: "idle" })
+    },
+  })
+})
+
+test("auto true registers an existing Wiki for automatic maintenance", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: true } } })
+  await createPublishedWiki(tmp.path)
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "queued", reason: "idle" })
+    },
+  })
+})
+
+test("auto false leaves a missing Wiki for explicit refresh only", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { auto: false } } })
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(state.build).not.toHaveBeenCalled()
+      await WikiAutomatic.refresh("build")
+      await waitForBuildCalls(1)
+    },
+  })
+})
+
+test("wiki.enabled false disables automatic and explicit maintenance", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { enabled: false, auto: true } } })
+  await createPublishedWiki(tmp.path)
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(await WikiAutomatic.refresh("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(state.build).not.toHaveBeenCalled()
+    },
+  })
+})
+
+test("non-Git directories register only explicit Wiki requests", async () => {
+  await using tmp = await tmpdir({ git: false, config: { wiki: { auto: true } } })
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+      expect(state.build).not.toHaveBeenCalled()
+      await WikiAutomatic.refresh("build")
+      await waitForBuildCalls(1)
+    },
+  })
+})
+
+test("unset auto ignores Wiki metadata without a published manifest", async () => {
+  await using tmp = await tmpdir({ git: true })
+  await mkdir(path.join(tmp.path, ".ax-wiki"))
+  await writeFile(path.join(tmp.path, ".ax-wiki", ".failure-memory.json"), "{}")
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+    },
+  })
+})
+
+test("unset auto treats a non-directory Wiki path as missing", async () => {
+  await using tmp = await tmpdir({ git: true })
+  await writeFile(path.join(tmp.path, ".ax-wiki"), "not a directory")
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "disabled", reason: "disabled" })
+    },
+  })
+})
+
+test("unset auto checks the configured Wiki directory for an existing manifest", async () => {
+  await using tmp = await tmpdir({ git: true, config: { wiki: { dir: "docs/knowledge" } } })
+  await createPublishedWiki(tmp.path, "docs/knowledge")
+  vi.spyOn(Agent, "get").mockImplementation(allowAgent)
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      expect(await WikiAutomatic.enable("build")).toMatchObject({ phase: "queued", reason: "idle" })
+    },
+  })
 })

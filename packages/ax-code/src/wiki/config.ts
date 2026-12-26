@@ -4,7 +4,10 @@ import { Config } from "../config/config"
 
 export type WikiRuntimeConfig = AxWikiConfig & {
   localEmbeddings: boolean
+  /** Explicit `wiki.auto: true` opt-in: automatic maintenance may also create a missing Wiki. */
   auto: boolean
+  /** Unset/true `wiki.auto`: automatic maintenance may update a Wiki that already exists. */
+  autoMaintainExisting: boolean
   enabled: boolean
   dir: string
   model?: string
@@ -44,12 +47,20 @@ export async function resolveWikiRuntimeConfig(
     ...(slice ?? {}),
     localEmbeddings: slice?.localEmbeddings === true,
     enabled: slice?.enabled !== false,
-    auto: slice?.auto !== false,
+    auto: slice?.auto === true,
+    autoMaintainExisting: slice?.auto !== false,
     dir: sanitizeWikiDir(overrides.dir ?? slice?.dir, AX_WIKI_DIR_DEFAULT),
     model: overrides.model?.trim() || slice?.model?.trim() || undefined,
     autoInjectAgents: slice?.autoInjectAgents !== false,
     touchClaudeMd: slice?.touchClaudeMd !== false,
   }
+}
+
+export function wikiAutomaticEnabled(
+  config: Pick<WikiRuntimeConfig, "auto" | "autoMaintainExisting">,
+  existingWiki: boolean,
+) {
+  return config.auto || (config.autoMaintainExisting && existingWiki)
 }
 
 export function engineConfig(config: WikiRuntimeConfig): AxWikiConfig {

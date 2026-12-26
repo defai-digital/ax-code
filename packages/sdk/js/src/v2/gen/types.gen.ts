@@ -1093,11 +1093,11 @@ export type Config = {
      */
     localEmbeddings?: boolean
     /**
-     * Maintain Wiki in the background after interactive project idle. Default: true; false disables automatic maintenance.
+     * Maintain Wiki in the background after interactive project idle. Default: unset maintains an existing Wiki only; true also creates or repairs a missing Wiki automatically; false disables background maintenance. Explicit requests still run when false.
      */
     auto?: boolean
     /**
-     * When true (default), inject <repo_wiki> system protocol if the wiki directory exists. Set false to suppress.
+     * When true (default), use existing Wiki artifacts for <repo_wiki> prompt injection and repo_wiki reads. Set false to disable Wiki generation, refresh, background maintenance, and prompt injection; existing snapshots remain viewable.
      */
     enabled?: boolean
     /**

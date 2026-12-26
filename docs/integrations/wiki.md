@@ -302,21 +302,27 @@ You can also place compiler guidance in `ax-wiki.instructions.md` and core engin
 
 ## Default interactive maintenance
 
-Opening a project in the AX Code TUI enables background Wiki maintenance by default.
-After 30 seconds of project idle, missing artifacts are generated and stale artifacts
-are updated incrementally. Busy/retrying sessions, queued work and a nonempty draft
-take priority and cancel background generation. The current agent's read/write
-permissions apply; read-only agents do not generate. No agent instruction files are
-rewritten by this background workflow.
+Opening a project in the AX Code TUI maintains an existing published Wiki by default but
+does not create the first Wiki automatically. After 30 seconds of project idle, an
+existing `.ax-wiki/` (or configured directory) with a `.manifest.json` is updated
+incrementally when stale. A missing Wiki is generated only after an explicit
+`/wiki-viz` request, `ax-code wiki generate` or `ax-code wiki update`, or when
+`wiki.auto` is explicitly `true`. Busy/retrying
+sessions, queued work and a nonempty draft take priority and cancel background
+generation. The current agent's read/write permissions apply; read-only agents do not
+generate. No agent instruction files are rewritten by this background workflow.
 
-Use `"wiki": { "auto": false }` to disable background maintenance, or `enabled: false`
-to disable compilation and prompt injection. `auto` defaults true and does not write
-configuration. It uses the configured Wiki model or the AX Code default model, with
-a 10-minute job deadline and up to three automatic attempts with backoff. An explicit
-graph request or a source/configuration change allows another attempt. Headless runs
-and CI do not enable the interactive scheduler. Non-Git directories require an explicit
-request. In Git projects, Wiki generation and consumption use the nearest worktree
-root, so opening AX Code in a package does not create a separate package Wiki.
+`wiki.auto` has three effective states without writing configuration: unset (default)
+maintains an existing Wiki only; `true` also allows automatic creation of a missing
+Wiki; `false` disables background maintenance while retaining explicit refreshes.
+`wiki.enabled` remains true by default to keep existing Wiki prompt and `repo_wiki`
+consumption. Maintenance uses the configured Wiki model or the AX Code default model,
+with a 10-minute job deadline and up to three automatic attempts with backoff. An
+explicit graph request or a source/configuration change allows another attempt.
+Headless runs and CI do not enable the interactive scheduler. Non-Git directories
+require an explicit request. In Git projects, Wiki generation and consumption use the
+nearest worktree root, so opening AX Code in a package does not create a separate
+package Wiki.
 
 Build deadlines are recorded in `.build-report.json` and enter the saved failure
 cooldown (5 minutes, 15 minutes, 1 hour, then 6 hours), including across restarts.
