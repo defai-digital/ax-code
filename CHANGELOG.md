@@ -6,6 +6,17 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+## [7.33.2] - 2026-12-26
+
+### Changed
+
+- Idle maintenance updates existing Wikis by default. Set `wiki.auto` to `true` to create a missing Wiki automatically or `false` to use manual refresh only.
+
+### Fixed
+
+- Retry a manual Wiki refresh promptly when an earlier idle check fails.
+- Ignore late Wiki policy errors after the project closes.
+
 ## [7.33.1] - 2026-12-26
 
 ### Fixed
