@@ -331,8 +331,22 @@ describe("ops.strict bash integration", () => {
           fn: async () => {
             const bash = await BashTool.init()
             const asks: PermissionRequest[] = []
-            const result = await bash.execute({ command, description: "Remove cluster target" }, makeCtx(asks))
-            expect(result.metadata.exit).toBe(0)
+            // Stop at the permission boundary. Classification must work even on
+            // hosts without the requested shell installed.
+            const denied = new Permission.DeniedError({ ruleset: [] })
+            const ctx = makeCtx(asks)
+            await expect(
+              bash.execute(
+                { command, description: "Remove cluster target" },
+                {
+                  ...ctx,
+                  ask: async (request) => {
+                    await ctx.ask(request)
+                    if (request.permission === "bash_destructive") throw denied
+                  },
+                },
+              ),
+            ).rejects.toBe(denied)
             const destructive = asks.filter((ask) => ask.permission === "bash_destructive")
             expect(destructive).toHaveLength(1)
             expect(destructive[0]!.patterns.join(" ")).toContain("rm -rf ./cluster-o-target")
