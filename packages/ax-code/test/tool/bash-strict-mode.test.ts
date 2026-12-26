@@ -201,6 +201,37 @@ describe("ops.strict bash integration", () => {
     )
   }, 30_000)
 
+  test.each([
+    `env "-u" AX_TEST_UNUSED_VAR ionice -c 3 sh -ec -o noclobber "rm -rf ./wrapper-c-target && touch ./should-not-exist"`,
+    `env "-u" sh sh -c "rm -rf ./wrapper-c-target && touch ./should-not-exist"`,
+    `env "-u" ksh ksh -c "rm -rf ./wrapper-c-target && touch ./should-not-exist"`,
+  ])(
+    "strict on + wrapper argv: raw lookup anchors to the shell",
+    async (command) => {
+      await using tmp = await tmpdir({ git: true, config: { ops: { strict: true }, username: "test" } })
+      await withTrustedProjectConfig(() =>
+        Instance.provide({
+          directory: tmp.path,
+          fn: async () => {
+            const bash = await BashTool.init()
+            const asks: PermissionRequest[] = []
+            await expect(
+              bash.execute(
+                {
+                  command,
+                  description: "Remove nested target",
+                },
+                makeCtx(asks),
+              ),
+            ).rejects.toBeInstanceOf(Permission.DeniedError)
+            await expect(fs.stat(path.join(tmp.path, "should-not-exist"))).rejects.toThrow()
+          },
+        }),
+      )
+    },
+    30_000,
+  )
+
   test("unwrapped sh -c keeps parsing the -c word as the inner command", async () => {
     // Agreement-path guard for the raw/decoded -c lookup: with no wrapper,
     // both views split identically, so the nested destructive scan must see
@@ -270,6 +301,47 @@ describe("ops.strict bash integration", () => {
       }),
     )
   }, 30_000)
+
+  test.each([
+    ["an option name in the same cluster", `sh -eco noclobber "rm -rf ./cluster-o-target"`],
+    ["a reversed option cluster", `sh -oc noclobber "rm -rf ./cluster-o-target"`],
+    ["an option name after the cluster", `sh -ec -o noclobber "rm -rf ./cluster-o-target"`],
+    ["an option terminator after the cluster", `sh -ec -- "rm -rf ./cluster-o-target"`],
+    ["a bare - option terminator", `sh -ec - "rm -rf ./cluster-o-target"`],
+    ["a bare + option terminator", `sh -ec + "rm -rf ./cluster-o-target"`],
+    ["repeated option values", `sh -ecoo noclobber errexit "rm -rf ./cluster-o-target"`],
+    ["a dynamic option value", `OPT=noclobber; sh -eco "$OPT" "rm -rf ./cluster-o-target"`],
+    ["a zsh long-option value", `zsh --emulate sh -c "rm -rf ./cluster-o-target"`],
+    ["an attached zsh option name", `zsh -onoclobber -c "rm -rf ./cluster-o-target"`],
+    ["an attached zsh option name after -c", `zsh -c -oerrexit "rm -rf ./cluster-o-target"`],
+    ["an attached zsh option name in the -c cluster", `zsh -coerrexit "rm -rf ./cluster-o-target"`],
+    ["a zsh uppercase O in the -c cluster", `zsh -Oc "rm -rf ./cluster-o-target"`],
+    ["a separate zsh uppercase O before -c", `zsh -O -c "rm -rf ./cluster-o-target"`],
+    ["a separate zsh uppercase O after -c", `zsh -c -O "rm -rf ./cluster-o-target"`],
+    ["an attached ksh option name", `ksh -onoclobber -c "rm -rf ./cluster-o-target"`],
+    ["a ksh cluster with an attached option name", `ksh -oc "rm -rf ./cluster-o-target"`],
+    ["a ksh inline command without -c", `ksh "rm -rf ./cluster-o-target"`],
+  ])(
+    "classifies a destructive nested command with %s",
+    async (_scenario, command) => {
+      await using tmp = await tmpdir({ git: true, config: { username: "test" } })
+      await withTrustedProjectConfig(() =>
+        Instance.provide({
+          directory: tmp.path,
+          fn: async () => {
+            const bash = await BashTool.init()
+            const asks: PermissionRequest[] = []
+            const result = await bash.execute({ command, description: "Remove cluster target" }, makeCtx(asks))
+            expect(result.metadata.exit).toBe(0)
+            const destructive = asks.filter((ask) => ask.permission === "bash_destructive")
+            expect(destructive).toHaveLength(1)
+            expect(destructive[0]!.patterns.join(" ")).toContain("rm -rf ./cluster-o-target")
+          },
+        }),
+      )
+    },
+    30_000,
+  )
 
   test("classifies a destructive command nested in busybox sh -c", async () => {
     // BusyBox/ToyBox expose their shell as an applet; the wrapper must be

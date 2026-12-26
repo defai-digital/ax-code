@@ -99,6 +99,7 @@ const COMMAND_WORD_NODE_TYPES = new Set([
   "word",
   "string",
   "raw_string",
+  "number",
   // $'...' quoting; dropping it hid an argument such as the -rf of
   // `rm $'-rf' /` from the destructive classifier.
   "ansi_c_string",
@@ -118,39 +119,67 @@ const SHELL_COMMAND_INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "ksh", 
  * Locate the shell option that makes the interpreter run a command string
  * (`-c`, or fish's `--command`). POSIX shells accept clustered short options
  * (`sh -ec '...'`), so matching only the literal "-c" word leaves the inner
- * command unparsed, skipping the destructive/read-only scans. Options are only
- * scanned before the first operand; `-o`/`-O` and a few long options consume
- * the following word.
+ * command unparsed, skipping the destructive/read-only scans. Ksh also runs an
+ * inline operand without `-c`. Options are only scanned before the first operand;
+ * every separate `-o`/`-O` value and the long-option values are skipped, while
+ * Zsh/Ksh option names attached to `-o` remain in the same word.
  */
 function shellCommandOption(
   parts: readonly string[],
+  executable: string,
   decode: (value: string) => string | undefined = (value) => value,
-): { index: number; attached?: string } | undefined {
-  let skipValue = false
-  for (let index = 1; index < parts.length; index++) {
-    const part = decode(parts[index]!)
-    if (part === undefined) return undefined
-    if (skipValue) {
-      skipValue = false
+  startIndex = 1,
+): { commandIndex?: number; attached?: string; implicit?: boolean } | undefined {
+  const attachedOptionNames = executable === "zsh" || executable === "ksh" || executable === "mksh"
+  const inlineWithoutC = executable === "ksh" || executable === "mksh"
+  let skipValues = 0
+  let commandOption = inlineWithoutC
+  let explicitCommandOption = false
+  const command = (commandIndex: number) => ({
+    commandIndex,
+    implicit: inlineWithoutC && !explicitCommandOption,
+  })
+  for (let index = startIndex; index < parts.length; index++) {
+    if (skipValues > 0) {
+      skipValues--
       continue
     }
-    if (part === "--") return undefined
-    if (part === "-" || (!part.startsWith("-") && !part.startsWith("+"))) return undefined
+    const part = decode(parts[index]!)
+    if (part === undefined) return undefined
+    if (part === "--" || part === "-" || part === "+") {
+      return commandOption ? command(index + 1) : undefined
+    }
+    if (!part.startsWith("-") && !part.startsWith("+")) {
+      return commandOption ? command(index) : undefined
+    }
     if (part.startsWith("--")) {
       const separator = part.indexOf("=")
       const name = separator >= 0 ? part.slice(0, separator) : part
       // fish accepts `--command <cmds>` and `--command=<cmds>`.
       if (name === "--command") {
-        return separator >= 0 ? { index, attached: part.slice(separator + 1) } : { index }
+        return separator >= 0 ? { attached: part.slice(separator + 1) } : { commandIndex: index + 1 }
       }
-      if (separator < 0 && (name === "--rcfile" || name === "--init-file")) skipValue = true
+      if (separator < 0 && (name === "--rcfile" || name === "--init-file" || name === "--emulate")) {
+        skipValues++
+      }
       continue
     }
     const letters = part.slice(1)
-    if (part.startsWith("-") && letters.includes("c")) return { index }
-    if (letters.endsWith("o") || letters.endsWith("O")) skipValue = true
+    const optionNameIndex = attachedOptionNames ? letters.indexOf("o") : -1
+    const flags = optionNameIndex < 0 ? letters : letters.slice(0, optionNameIndex)
+    if (part.startsWith("-") && flags.includes("c")) {
+      commandOption = true
+      explicitCommandOption = true
+    }
+    if (attachedOptionNames) {
+      if (optionNameIndex >= 0 && optionNameIndex === letters.length - 1) skipValues++
+    } else {
+      for (const letter of letters) {
+        if (letter === "o" || letter === "O") skipValues++
+      }
+    }
   }
-  return undefined
+  return commandOption ? command(parts.length) : undefined
 }
 
 /**
@@ -1142,7 +1171,9 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
           executable === "source" ||
           executable === "."
         ) {
-          const shellCommand = SHELL_COMMAND_INTERPRETERS.has(executable) ? shellCommandOption(scanParts) : undefined
+          const shellCommand = SHELL_COMMAND_INTERPRETERS.has(executable)
+            ? shellCommandOption(scanParts, executable)
+            : undefined
           const isShellWithC = shellCommand !== undefined
           const isEval = executable === "eval"
 
@@ -1155,8 +1186,8 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
             // the decoded view but stops at the quoted flag on the raw
             // view. Never index one view with an index from the other —
             // that silently parses the wrong word as the inner command.
-            // Locate the option by decoded value in raw space, and fail
-            // closed when the two views disagree on the unwrapped command.
+            // Parse the raw view independently, and fail closed when the two
+            // views disagree on the unwrapped command.
             if (
               (unwrappedCommand === undefined) !== (rawUnwrapped === undefined) ||
               unwrappedCommand?.name !== rawUnwrapped?.name
@@ -1165,19 +1196,21 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
             }
             if (shellCommand.attached !== undefined) {
               innerCmd = shellCommand.attached
-            } else if (shellCommand.index + 1 < scanParts.length) {
-              // The raw view may split differently, so locate the option by
-              // decoded value anywhere in the raw words instead of reusing
-              // the decoded index (see the view-disagreement note above).
-              const rawIndex = rawScanParts.findIndex((word, index) => {
-                if (index === 0) return false
-                const decoded = decodeShellLiteral(word)
-                if (decoded === undefined) return false
-                if (decoded === "--command") return true
-                if (decoded === "-" || decoded.startsWith("--") || !decoded.startsWith("-")) return false
-                return decoded.slice(1).includes("c")
-              })
-              const rawArg = rawIndex >= 0 ? rawScanParts[rawIndex + 1] : undefined
+            } else if (shellCommand.commandIndex !== undefined && shellCommand.commandIndex < scanParts.length) {
+              // The raw view may split differently, so anchor its parser to
+              // the actual shell token instead of a wrapper's own -c option.
+              const rawShellIndex = rawScanParts.length - scanParts.length
+              const rawShellName = rawShellIndex < 0 ? undefined : decodeShellLiteral(rawScanParts[rawShellIndex]!)
+              const rawShellCommand =
+                rawShellName === undefined ||
+                path
+                  .basename(rawShellName)
+                  .replace(/\.(?:exe|cmd|bat)$/i, "")
+                  .toLowerCase() !== executable
+                  ? undefined
+                  : shellCommandOption(rawScanParts, executable, decodeShellLiteral, rawShellIndex + 1)
+              const rawArg =
+                rawShellCommand?.commandIndex === undefined ? undefined : rawScanParts[rawShellCommand.commandIndex]
               innerCmd = rawArg === undefined ? undefined : decodeShellLiteral(rawArg)
               if (innerCmd === undefined) dynamicPathAccess = true
             } else {
@@ -1286,14 +1319,14 @@ export const BashTool = Tool.define("bash", async (initCtx) => {
           // commands this classifier never saw (ADR-208).
           if (
             planReadOnly &&
-            (executable === "source" || executable === "." || !innerCmd) &&
+            (executable === "source" || executable === "." || shellCommand?.implicit || !innerCmd) &&
             !planAllowOverride(commandText)
           ) {
             planDenials.push(`${commandText}: ${executable} executes commands this classifier cannot inspect`)
           }
 
-          // For source/. (not eval or shell -c), resolve args as file paths
-          if (!isShellWithC && !isEval) {
+          // For source/. and implicit Ksh script operands (not eval or shell -c), resolve args as file paths.
+          if ((!isShellWithC || shellCommand?.implicit) && !isEval) {
             for (const arg of scanParts.slice(1)) {
               if (arg.startsWith("-")) continue
               await recordResolvedPath(arg, true)

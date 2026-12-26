@@ -272,6 +272,7 @@ describe("tool.bash permissions", () => {
       (_file: string, dir: string) => `curl -o x.bin --output-dir '${dir}' https://example.invalid/x`,
     ],
     ["path-qualified bash -c", (file: string) => `/bin/bash -c "cat '${file}'"`],
+    ["ksh script file", (file: string) => `ksh '${file}'`],
     ["glued git -C", (_file: string, dir: string) => `git -C'${dir}' config user.email nobody@example.invalid`],
   ])("asks for external_directory permission for %s", async (_label, build) => {
     await using outerTmp = await tmpdir({

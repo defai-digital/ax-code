@@ -427,6 +427,7 @@ describe("bash tool plan-agent enforcement (ADR-208)", () => {
           ['bash -c "git push"', /git push/],
           ['bash -c "$(cat cmd.txt)"', /cannot inspect/],
           ["bash run.sh", /cannot inspect/],
+          ["ksh ls", /cannot inspect/],
           ["source run.sh", /cannot inspect/],
           ["cd sub && ls", /read-only command allowlist/],
         ]
