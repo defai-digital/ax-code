@@ -12,7 +12,7 @@
  */
 
 import { readFileSync } from "node:fs"
-import { dirname, join, relative, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
 

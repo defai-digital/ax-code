@@ -469,6 +469,15 @@ describe("script.test-ci", () => {
     expect(resolveRunExitCode(1, result)).toBe(1)
   })
 
+  test("does not join tag fragments across comments or CDATA in malformed reports", async () => {
+    await using tmp = await tmpdir()
+    const junit = path.join(tmp.path, "report.xml")
+    await writeFile(junit, "<testsuite><test<!-- note -->case/><test<![CDATA[log]]>case/></testsuite>")
+    const result = await parseJUnit(junit)
+    expect(result.tests).toBe(0)
+    expect(resolveRunExitCode(0, result)).toBe(1)
+  })
+
   test("keeps explicit zero totals and ignores element-like text when a total is absent", async () => {
     await using tmp = await tmpdir()
     const junit = path.join(tmp.path, "report.xml")

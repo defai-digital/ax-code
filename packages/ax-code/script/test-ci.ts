@@ -187,7 +187,8 @@ export async function parseJUnit(file: string) {
   if (!existsSync(file)) {
     return { tests: 0, failures: 0, skipped: 0, time: 0, ignored: 0 }
   }
-  const text = (await fs.readFile(file, "utf8")).replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
+  // A non-whitespace separator cannot join tag fragments or terminate a tag name.
+  const text = (await fs.readFile(file, "utf8")).replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "#")
   const rootTag = text.match(/<(testsuites|testsuite)(?=[\s>])([^>]*)>/)
   const data = rootTag ? attrs(rootTag[2] ?? "") : {}
   const tests = reportCount(data.tests, text.match(/<testcase(?=[\s/>])/g)?.length ?? 0)
