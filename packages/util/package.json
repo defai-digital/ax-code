@@ -15,7 +15,7 @@
     "zod": "catalog:",
     "cross-spawn": "^7.1.1",
     "fast-glob": "catalog:",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "mime-types": "3.0.2"
   },
   "devDependencies": {
