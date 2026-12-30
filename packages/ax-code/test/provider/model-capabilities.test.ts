@@ -199,14 +199,15 @@ describe("Model Capability Registry", () => {
       }
     })
 
-    it("registers MiniMax M2/M2.x/M3 on first-party routes with snapshot context windows", () => {
+    it("registers MiniMax M2/M2.x/M3/M4 on first-party routes with snapshot context windows", () => {
       for (const providerID of ["minimax", "minimax-coding-plan", "minimax-cn", "minimax-cn-coding-plan"]) {
         expect(getModelCapabilities("MiniMax-M2", providerID).contextWindow).toBe(196_608)
         expect(getModelCapabilities("MiniMax-M2.5", providerID).contextWindow).toBe(204_800)
         expect(getModelCapabilities("minimax-m2.7-highspeed", providerID).contextWindow).toBe(204_800)
         expect(getModelCapabilities("MiniMax-M3", providerID).contextWindow).toBe(1_000_000)
+        expect(getModelCapabilities("MiniMax-M4", providerID).contextWindow).toBe(1_000_000)
 
-        const caps = getModelCapabilities("MiniMax-M3", providerID)
+        const caps = getModelCapabilities("MiniMax-M4", providerID)
         expect(caps.thinking).toBe("supported")
         expect(caps.preserveThinking).toBe("experimental")
         expect(caps.promptCache).toBe("experimental")
@@ -238,6 +239,7 @@ describe("Model Capability Registry", () => {
     it("falls back to MiniMax capabilities on unknown gateway providers", () => {
       expect(getModelCapabilities("minimax-m2.5", "some-gateway").contextWindow).toBe(204_800)
       expect(getModelCapabilities("MiniMax-M3", "some-gateway").contextWindow).toBe(1_000_000)
+      expect(getModelCapabilities("MiniMax-M4", "some-gateway").contextWindow).toBe(1_000_000)
     })
   })
 

@@ -2916,19 +2916,13 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
         "qwen3.7-plus",
         "qwen3.8-flash",
         "qwen3.8-max",
+        "qwen4-max",
         "wan2.7-image",
         "wan2.7-image-pro",
       ]
-      // Each region can retire GLM-5 independently. The generator keeps the
-      // catalog row, but the picker filters deprecated models.
-      for (const [id, provider] of [
-        ["alibaba-coding-plan", codingPlan],
-        ["alibaba-coding-plan-cn", codingPlanCn],
-      ] as const) {
-        const glm: { status?: string; id: string } = bundledSnapshot[id].models["glm-5"]
-        expect(glm.id).toBe("glm-5")
-        const expected = glm.status === "deprecated" ? ["qwen3.7-plus"] : ["glm-5", "qwen3.7-plus"]
-        expect(Object.keys(provider.models).sort()).toEqual(expected)
+      // Both coding plans keep GLM-5 visible despite its PAYG deprecation.
+      for (const provider of [codingPlan, codingPlanCn]) {
+        expect(Object.keys(provider.models).sort()).toEqual(["glm-5", "qwen3.7-plus"])
         expect(provider.models["qwen3-coder-next"]).toBeUndefined()
         expect(provider.models["qwen3-coder-plus"]).toBeUndefined()
       }
@@ -2938,6 +2932,11 @@ test("Alibaba providers keep coding plan and token plan endpoints separate", asy
       expect(tokenPlan.models["qwen3.8-max"].capabilities.toolcall).toBe(true)
       expect(tokenPlan.models["qwen3.8-flash"].capabilities.input.image).toBe(true)
       expect(tokenPlan.models["qwen3.8-flash"].capabilities.toolcall).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.input.image).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.toolcall).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].capabilities.reasoning).toBe(true)
+      expect(tokenPlan.models["qwen4-max"].limit.context).toBe(1_000_000)
+      expect(codingPlan.models["qwen4-max"]).toBeUndefined()
       expect(tokenPlan.models["qwen3.8-max-preview"]).toBeUndefined()
       expect(codingPlan.models["qwen3.8-flash"]).toBeUndefined()
       expect(codingPlan.models["qwen3.8-max"]).toBeUndefined()

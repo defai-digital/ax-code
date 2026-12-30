@@ -11,8 +11,11 @@ type ProtocolModel = {
 // `glm5` is GLM 5.3 and every later 5.x release (5.4, 5.5, ...): one request
 // contract (`reasoning_effort` low/high/max, server default max). The `qwen3.8`
 // family also covers Qwen 4 Max Preview, which shares the same request contract.
-export type ChatReasoningFamily = "qwen3.8" | "glm5" | "deepseek-v4" | "minimax-m3" | "minimax-m2.7"
-const families: readonly string[] = ["qwen3.8", "glm5", "deepseek-v4", "minimax-m3", "minimax-m2.7"]
+// `qwen4` is the Qwen 4 Max GA contract: `reasoning_effort` low/high/xhigh with
+// server default high (`high` is a real level there, not the 3.8 xhigh alias),
+// `none` disables thinking, and effort excludes `thinking_budget`.
+export type ChatReasoningFamily = "qwen3.8" | "qwen4" | "glm5" | "deepseek-v4" | "minimax-m3" | "minimax-m2.7"
+const families: readonly string[] = ["qwen3.8", "qwen4", "glm5", "deepseek-v4", "minimax-m3", "minimax-m2.7"]
 // Config written before the family covered all of GLM 5.x.
 const LEGACY_FAMILY_ALIASES: Record<string, ChatReasoningFamily> = { "glm5.3": "glm5" }
 
@@ -45,6 +48,10 @@ export function isGlm5ModelSegment(segment: string): boolean {
 // rejects `thinking: { type: "disabled" }` (verified on M3.1-Flash).
 // Gateways also spell the minor `m3-1` / `m3p1`, and MiniMax's coding plan
 // lists a `-Preview` SKU; quantized deployment suffixes (`-FP8`) stay out.
+// MiniMax-M4 is deliberately not a chat family: its first-party route is the
+// Anthropic-compatible endpoint (always-on thinking, output_config.effort),
+// handled by isMinimaxM4 in transform.ts; gateway Chat deployments are
+// unverified.
 const MINIMAX_M3_SEGMENT = /^minimax-m3(?:(?:[.-]|p)\d{1,2}(?!\d))?(?:-flash)?(?:-preview)?$/
 
 /** Final model-id segment names a MiniMax M3-family SKU. */
@@ -110,8 +117,12 @@ function reasoningFamily(model: ProtocolModel): ChatReasoningFamily | undefined 
   const segment = modelIdFinalSegment(id)
   // Qwen 4 Max Preview uses the same Chat Completions reasoning controls as
   // the 3.8 Max/Flash SKUs; the id must match the final segment exactly so a
-  // dated suffix or the unverified `qwen4-max` GA id stays out.
+  // dated suffix stays out. The GA `qwen4-max` (2026-11-16) has its own
+  // effort ladder — low/high/xhigh with default high, where `high` is a real
+  // level rather than the 3.8 alias for xhigh — so it gets the `qwen4`
+  // family. Exact segment match keeps dated GA snapshots unverified.
   if (/^qwen3\.8-(?:max|flash)$/.test(segment) || segment === "qwen4-max-preview") return "qwen3.8"
+  if (segment === "qwen4-max") return "qwen4"
   if (
     model.providerID.startsWith("alibaba-coding-plan") ||
     model.providerID.startsWith("alibaba-token-plan") ||

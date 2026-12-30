@@ -574,18 +574,24 @@ const MODEL_REGISTRY: ModelRegistration[] = [
     },
   },
 
-  // MiniMax M2 / M2.x / M3 — first-party routes (minimax.io / minimaxi.com and
-  // their token plans). Snapshot limits: M2 196 608 ctx / 128k out, M2.x
-  // (M2.1/M2.5/M2.7 and highspeed variants) 204 800 / 131k, M3 1M / 128k.
+  // MiniMax M2 / M2.x / M3 / M4 — first-party routes (minimax.io / minimaxi.com
+  // and their token plans). Snapshot limits: M2 196 608 ctx / 128k out, M2.x
+  // (M2.1/M2.5/M2.7 and highspeed variants) 204 800 / 131k, M3 1M / 128k,
+  // M4 1M / 256k.
   // transform.ts already ships first-class MiniMax support (mm:think folding,
-  // M2 sampling, M3 reasoning variants), so without these entries the models
-  // collapsed to DEFAULT_CAPABILITIES (32k, non-reasoning) and lost long-agent
-  // / Super-Long on the official routes. M1 is deliberately NOT matched:
-  // snapshot rows list reasoning:false for it. preserveThinking/promptCache
-  // stay experimental (cross-turn carry-over and cache support unverified),
-  // mirroring the GLM 5.x honesty level (ADR-040). Ordering within the family:
-  // m3 first, then the versioned m2.x pattern, then base m2 (its pattern is a
-  // prefix of the other two).
+  // M2 sampling, M3 reasoning variants, M4 effort), so without these entries
+  // the models collapsed to DEFAULT_CAPABILITIES (32k, non-reasoning) and lost
+  // long-agent / Super-Long on the official routes. M1 is deliberately NOT
+  // matched: snapshot rows list reasoning:false for it.
+  // preserveThinking/promptCache stay experimental (cross-turn carry-over and
+  // cache support unverified), mirroring the GLM 5.x honesty level (ADR-040).
+  // Ordering within the family: m4/m3 first, then the versioned m2.x pattern,
+  // then base m2 (its pattern is a prefix of the other two).
+  {
+    pattern: /minimax[\.\-_]?m4/i,
+    providerIds: MINIMAX_FIRST_PARTY_PROVIDER_IDS,
+    capabilities: minimaxCapabilities(1_000_000),
+  },
   {
     pattern: /minimax[\.\-_]?m3/i,
     providerIds: MINIMAX_FIRST_PARTY_PROVIDER_IDS,
@@ -606,6 +612,10 @@ const MODEL_REGISTRY: ModelRegistration[] = [
   // fallback). Placed at the very END of the registry so the dedicated
   // private-GPU and Ollama catch-alls above keep winning on their providers
   // (alibaba-pai stays 1M/unlimited; ollama stays 32k local).
+  {
+    pattern: /minimax[\.\-_]?m4/i,
+    capabilities: minimaxCapabilities(1_000_000),
+  },
   {
     pattern: /minimax[\.\-_]?m3/i,
     capabilities: minimaxCapabilities(1_000_000),

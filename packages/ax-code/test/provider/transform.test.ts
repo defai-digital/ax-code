@@ -2444,6 +2444,21 @@ describe("ProviderTransform.variants", () => {
     })
   })
 
+  test("Qwen 4 Max GA publishes its own low/high/xhigh effort ladder", () => {
+    const model = createMockModel({
+      id: "gateway/qwen4-max",
+      providerID: "gateway",
+      api: { id: "qwen4-max", url: "https://gateway.example/v1", npm: "@ai-sdk/openai-compatible" },
+    })
+    expect(ProviderTransform.variants(model)).toEqual({
+      low: { reasoningEffort: "low" },
+      high: { reasoningEffort: "high" },
+      xhigh: { reasoningEffort: "xhigh" },
+      // The GA server default is high; deep must reach the top tier.
+      deep: { reasoningEffort: "xhigh" },
+    })
+  })
+
   test("GLM 5.2 effort variants apply across every catalog spelling", () => {
     // Dotted, dashed, dashless, underscore, p-form, and suffixed SKUs all
     // denote GLM 5.2; none of them may silently lose the documented
@@ -3542,6 +3557,45 @@ describe("ProviderTransform.options - Alibaba Token Plan Team Edition", () => {
 
     expect(result.enable_thinking).toBe(true)
     expect(result.thinking_budget).toBeUndefined()
+  })
+
+  test("leaves qwen4-max thinking budget unset for effort selection on Alibaba Token Plan", () => {
+    const result = ProviderTransform.options({
+      model: createModel("qwen4-max"),
+      sessionID: "session-test",
+      providerOptions: {},
+    })
+
+    expect(result.enable_thinking).toBe(true)
+    expect(result.thinking_budget).toBeUndefined()
+  })
+
+  test("qwen4-max keeps the GA high effort and maps only max to xhigh", () => {
+    const model = createModel("qwen4-max")
+    expect(ProviderTransform.sanitizeOptions(model, { reasoningEffort: "high" })).toEqual({
+      reasoningEffort: "high",
+    })
+    expect(ProviderTransform.sanitizeOptions(model, { reasoningEffort: "max" })).toEqual({
+      reasoningEffort: "xhigh",
+    })
+    expect(ProviderTransform.sanitizeOptions(model, { reasoningEffort: "minimal" })).toEqual({
+      reasoningEffort: "low",
+    })
+    // Effort wins over a configured budget; `none` disables thinking.
+    expect(ProviderTransform.sanitizeOptions(model, { reasoningEffort: "low", thinking_budget: 8192 })).toEqual({
+      reasoningEffort: "low",
+    })
+    expect(ProviderTransform.sanitizeOptions(model, { reasoningEffort: "none" })).toEqual({
+      enable_thinking: false,
+    })
+    // The 3.8 ladder keeps its high→xhigh alias.
+    expect(ProviderTransform.sanitizeOptions(createModel("qwen3.8-max"), { reasoningEffort: "high" })).toEqual({
+      reasoningEffort: "xhigh",
+    })
+  })
+
+  test("qwen4-max auxiliary requests disable thinking", () => {
+    expect(ProviderTransform.smallOptions(createModel("qwen4-max"))).toEqual({ enable_thinking: false })
   })
 
   test("keeps thinking_budget at or below a lower configured output limit", () => {

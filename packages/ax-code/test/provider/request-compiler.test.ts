@@ -98,15 +98,24 @@ describe("final request compiler", () => {
     expect(resolveProtocolProfile(current).reasoningFamily).toBe("glm5")
   })
 
-  // Qwen 4 Max Preview shares the qwen3.8 Max/Flash request contract; its GA
-  // sibling and dated snapshots are not verified and stay out.
+  // Qwen 4 Max Preview shares the qwen3.8 Max/Flash request contract.
   test.each(["qwen4-max-preview", "qwen/qwen4-max-preview"])("resolves %s to the qwen3.8 reasoning family", (id) => {
     expect(resolveProtocolProfile(model(id)).reasoningFamily).toBe("qwen3.8")
   })
 
-  test.each(["qwen4-max", "qwen4-flash", "qwen4-max-preview-0101"])("does not treat %s as qwen3.8", (id) => {
-    expect(resolveProtocolProfile(model(id)).reasoningFamily).toBeUndefined()
+  // The GA release (2026-11-16) has its own effort ladder: low/high/xhigh
+  // with server default high, where high is a real level rather than the 3.8
+  // alias for xhigh. Dated GA snapshots stay unverified.
+  test.each(["qwen4-max", "qwen/qwen4-max"])("resolves %s to the qwen4 reasoning family", (id) => {
+    expect(resolveProtocolProfile(model(id)).reasoningFamily).toBe("qwen4")
   })
+
+  test.each(["qwen4-flash", "qwen4-max-preview-0101", "qwen4-max-20261116"])(
+    "does not treat %s as a verified qwen reasoning family",
+    (id) => {
+      expect(resolveProtocolProfile(model(id)).reasoningFamily).toBeUndefined()
+    },
+  )
 
   test.each([{ type: "required" }, { type: "tool", toolName: "read" }] as const)(
     "forced tool %j cannot reintroduce thinking on DeepSeek",

@@ -6,6 +6,16 @@ changes belong to AX Coder.
 
 ## [Unreleased]
 
+### Added
+
+- Add Qwen 4 Max GA (`qwen4-max`) on the Alibaba Token Plan routes with its own `qwen4` reasoning profile: low/high/xhigh effort variants (deep aliases xhigh), `max` normalizing to xhigh, `none` disabling thinking, and effort mutually exclusive with `thinking_budget`. The 3.8 `high`→xhigh alias is unchanged.
+- Add MiniMax-M4 reasoning effort levels (low, medium, high, max; deep aliases max) on MiniMax's Anthropic-compatible route. Thinking stays always-on as the API requires: disabled-thinking and `effort: none` options are stripped instead of sending a rejected request, and auxiliary requests use low effort.
+
+### Changed
+
+- Refresh the bundled model catalog from the upstream snapshot, adding MiniMax-M4 on the first-party MiniMax providers and token plans, and GLM-5.4 on the Z.AI / Zhipu providers and coding plans (including the `glm-5.4[1m]` long-context variant).
+- Keep `glm-5` visible on the Alibaba coding plans after its upstream deprecation flag; Alibaba still lists it as a featured plan model.
+
 ## [7.33.2] - 2026-12-26
 
 ### Changed
