@@ -1,0 +1,83 @@
+name: AX Code tooling checks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ax-code-trusted-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: >-
+      github.repository == 'defai-digital/ax-code' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    name: AX Code tooling checks (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: Linux-x64, worker: defai-linux-x64-02 }
+          - { platform: macOS-arm64, worker: defai-macos-arm64 }
+    runs-on:
+      group: defai-private
+      labels: ${{ matrix.worker }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the checked-out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Supply the Node 26 atomic runtime on minimal Ubuntu
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # Extract the Ubuntu Noble package locally without sudo or maintainer scripts.
+          cd "$RUNNER_TEMP"
+          case "$RUNNER_ARCH" in
+            X64)
+              mirror=https://archive.ubuntu.com/ubuntu
+              arch=amd64
+              multiarch=x86_64-linux-gnu
+              sha256=a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3
+              ;;
+            ARM64)
+              mirror=https://ports.ubuntu.com/ubuntu-ports
+              arch=arm64
+              multiarch=aarch64-linux-gnu
+              sha256=35d7ecdc48adf16588aaff2e502e1ad524adc122bdeb2a77671582b33f6ef5e6
+              ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o libatomic.deb \
+            "$mirror/pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_${arch}.deb"
+          echo "$sha256  libatomic.deb" | sha256sum -c -
+          dpkg-deb -x libatomic.deb atomic
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/atomic/usr/lib/$multiarch" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          run_install: false
+      - name: Install locked root tooling
+        run: pnpm --filter . install --frozen-lockfile --ignore-scripts
+      - name: Test Node runtime selection and CI rules
+        run: >-
+          pnpm run test:scripts --maxWorkers=2
+          script/check-node-version.test.ts
+          script/node-ffi-runner-args.test.ts
+          script/node-ffi-runner-brand.test.ts
+          script/ci-*.test.ts
